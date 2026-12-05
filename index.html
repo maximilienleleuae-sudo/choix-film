@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-6";
+const APP_VERSION = "2026.12.06-7";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -740,6 +740,13 @@ function CeSoir() {
   const tvKeyTestRef = useRef(false);
   tvKeyTestRef.current = tvKeyTest;
   const episodesReqRef = useRef(0); // annule l'attente d'une demande d'épisodes si on change de fiche
+  // Disponibilité Prime Video des titres de Mes listes : { "movie-123": { p: true|false, t: horodatage } },
+  // gardée 7 jours sur l'appareil (évite de réinterroger TMDB à chaque ouverture du tiroir).
+  const [primeAvail, setPrimeAvail] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("ce-soir:prime-avail") || "{}"); } catch { return {}; }
+  });
+  const primeAvailRef = useRef(primeAvail);
+  primeAvailRef.current = primeAvail;
   const [primeLink, setPrimeLink] = useState(null); // { key, url } : fiche Prime Video du titre ouvert (TV)
   const lmIndex = useMemo(() => {
     const m = new Map();
@@ -1625,6 +1632,47 @@ function CeSoir() {
     };
     return () => { delete window.__tvKey; };
   }, []);
+
+  // Mes listes : vérifie (TMDB, plateformes FR) si les titres des listes cochées sont sur Prime Video.
+  useEffect(() => {
+    if (!favDrawerOpen) return;
+    const lists = { perso: favorites, foyer: sharedFavorites, vu: seenItems, jaime: likedItems, jaimepas: dislikedItems };
+    const week = 7 * 24 * 3600 * 1000;
+    const todo = [];
+    for (const id of favDrawerTabs) {
+      for (const f of lists[id] || []) {
+        if (!f || typeof f !== "object" || !f.id || (f.media_type !== "movie" && f.media_type !== "tv")) continue;
+        const key = `${f.media_type}-${f.id}`;
+        const c = primeAvailRef.current[key];
+        if (c && Date.now() - c.t < week) continue;
+        if (!todo.some((x) => x.key === key)) todo.push({ key, f });
+      }
+    }
+    if (!todo.length) return;
+    let cancelled = false;
+    (async () => {
+      const found = {};
+      const queue = todo.slice(0, 150);
+      const worker = async () => {
+        while (queue.length && !cancelled) {
+          const { key, f } = queue.shift();
+          try {
+            const d = await tmdbFetch(`/${f.media_type}/${f.id}/watch/providers`, {});
+            const flat = d?.results?.FR?.flatrate || [];
+            found[key] = { p: flat.some((pr) => /amazon|prime video/i.test(pr.provider_name || "")), t: Date.now() };
+          } catch {}
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      if (cancelled || !Object.keys(found).length) return;
+      setPrimeAvail((prev) => {
+        const next = { ...prev, ...found };
+        try { localStorage.setItem("ce-soir:prime-avail", JSON.stringify(next)); } catch {}
+        return next;
+      });
+    })();
+    return () => { cancelled = true; };
+  }, [favDrawerOpen, favDrawerTabs, favorites, sharedFavorites, seenItems, likedItems, dislikedItems]);
 
   // Appli TV : lien direct vers la fiche Prime Video (via JustWatch, côté Worker) pour les titres
   // disponibles sur Prime ou LoveMarcel.
@@ -3841,6 +3889,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       {onIptv(f) && (
                         <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium" style={{ background: "#12321F", border: "1px solid #2E7D4F", color: "#7EE0A6" }}>
                           <Icon name="tv" size={9} color="#7EE0A6" /> IPTV
+                        </span>
+                      )}
+                      {f && typeof f === "object" && f.id && primeAvail[`${f.media_type}-${f.id}`]?.p && (
+                        <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium" style={{ background: "#0B2A3D", border: "1px solid #0F79AF", color: "#7CC8F0" }}>
+                          <Icon name="play" size={9} color="#7CC8F0" /> Prime
                         </span>
                       )}
                     </p>
