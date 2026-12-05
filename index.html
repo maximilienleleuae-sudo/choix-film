@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-5";
+const APP_VERSION = "2026.12.06-6";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -1565,7 +1565,10 @@ function CeSoir() {
       const ctx = pendingPlayRef.current;
       const gap = now - last;
       last = now;
-      if (ctx && gap > 8000 && now - ctx.startedAt > 15000) {
+      // Page encore masquée (VLC au premier plan) : le navigateur ralentit les minuteurs en arrière-
+      // plan, d'où de faux « trous » — on n'en tient compte qu'une fois l'appli réellement revenue.
+      const visible = document.visibilityState === "visible" && (!document.hasFocus || document.hasFocus());
+      if (ctx && visible && gap > 8000 && now - ctx.startedAt > 15000) {
         pendingPlayRef.current = null;
         finishPlayback(ctx, 0, 0);
       }
@@ -1575,7 +1578,14 @@ function CeSoir() {
     let wasHidden = false;
     const back = () => {
       const ctx = pendingPlayRef.current;
-      if (ctx && Date.now() - ctx.startedAt > 15000) { pendingPlayRef.current = null; finishPlayback(ctx, 0, 0); }
+      if (!ctx || Date.now() - ctx.startedAt <= 15000) return;
+      // Petit délai : on vérifie que l'appli est toujours au premier plan (et pas un simple
+      // passage éclair pendant que VLC démarre).
+      setTimeout(() => {
+        if (pendingPlayRef.current !== ctx || document.visibilityState !== "visible") return;
+        pendingPlayRef.current = null;
+        finishPlayback(ctx, 0, 0);
+      }, 2500);
     };
     const onVisible = () => {
       if (document.visibilityState === "hidden") { wasHidden = true; return; }
