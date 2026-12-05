@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-26";
+const APP_VERSION = "2026.12.05-27";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -463,10 +463,10 @@ function openUrlInVlc(url) {
     + `S.browser_fallback_url=${encodeURIComponent("https://play.google.com/store/apps/details?id=org.videolan.vlc")};end`;
 }
 // APK TV v2 : VLC lancé « avec retour » (position atteinte et durée à la fermeture).
-// Méthode de lancement de VLC (APK TV), réglable dans Réglages. Par défaut « notype » (adresse
-// seule, sans type MIME) : la seule qui fonctionne sur le Google TV Streamer (A échoue, B renvoie 0).
+// Méthode de lancement de VLC (APK TV) : « notype » (adresse seule, sans type MIME), la seule qui
+// fonctionne sur le Google TV Streamer (lecteur direct : échec ; type video/* : retour 0).
 function vlcLaunchMode() {
-  try { return localStorage.getItem("ce-soir:vlc-mode") || "notype"; } catch { return "notype"; }
+  return "notype";
 }
 function tvPlayInVlc(id, url, title, pos) {
   const br = window.QuoiRegarderTV;
@@ -734,7 +734,6 @@ function CeSoir() {
   // Lecture suivie (APK TV v2) : { "movie-<tmdb>" | "ep-<id IPTV>": { pos, dur, done, at } }, commun au foyer.
   const [playProgress, setPlayProgress] = useState({});
   const pendingPlayRef = useRef(null);
-  const [vlcModeUi, setVlcModeUi] = useState(vlcLaunchMode);
   const playHandlersRef = useRef({});
   const [tvKeyTest, setTvKeyTest] = useState(false); // Réglages TV : affiche le nom des touches pressées
   const tvKeyTestRef = useRef(false);
@@ -1518,8 +1517,6 @@ function CeSoir() {
 
   // Retour de VLC : vu à partir de 90 %, sinon position mémorisée (au-delà d'une minute).
   function onPlayResult(key, pos, dur, info) {
-    // Diagnostic : ce que VLC a renvoyé (bouton de test, ou lecture qui n'a rien donné).
-    if (key === "test" || (!pos && !dur)) showToast(`Retour de VLC : ${info || "rien"}`);
     const ctx = pendingPlayRef.current;
     pendingPlayRef.current = null;
     if (!ctx || ctx.key !== key) return;
@@ -3982,7 +3979,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
 
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>LECTURE IPTV (VLC)</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
-              Pour lancer films et épisodes IPTV directement dans VLC. Identifiants gardés uniquement sur cet appareil.
+              Pour lancer films et épisodes IPTV directement dans VLC. Remplis automatiquement depuis la configuration du site (Cloudflare) quand ils manquent sur l'appareil.
             </p>
             {[["server", "Serveur (http://adresse:port)", "text"], ["username", "Identifiant", "text"], ["password", "Mot de passe", "password"]].map(([key, label, type]) => (
               <div key={key} className="relative mb-2">
@@ -4004,60 +4001,8 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             <p className="text-[11px] mb-3" style={{ color: iptvPlayer.username && iptvPlayer.password ? C.teal : C.inkMuted }}>
               {iptvPlayer.username && iptvPlayer.password ? "✓ Lecture directe activée (films et séries)" : "Non configuré : le bouton ouvre Smarters Pro"}
             </p>
-            {(() => {
-              // Diagnostic : VLC sait-il lire une vidéo ? (1) vidéo publique, (2) un film du catalogue IPTV.
-              const testMovie = (iptvCatalog?.movies || []).find((m) => /^\s*\|FR\|/.test(m.name || "") && m.stream_id);
-              const ready = iptvPlayer.server && iptvPlayer.username && iptvPlayer.password;
-              return (
-                <div className="mb-3">
-                  <p className="text-xs mb-2" style={{ color: C.inkMuted }}>Tester VLC sur cet appareil :</p>
-                  <div className="flex gap-2">
-                    <button onClick={() => openUrlInVlc("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4")}
-                      className="flex-1 text-center text-sm py-2.5 rounded-lg" style={{ background: C.bg, color: C.ink, border: `1px solid ${C.border}` }}>
-                      Vidéo de test (Internet)
-                    </button>
-                    <button disabled={!ready || !testMovie} onClick={() => { showToast(testMovie.name); openInVlc(iptvPlayer, "movie", testMovie.stream_id, "mkv"); }}
-                      className="flex-1 text-center text-sm py-2.5 rounded-lg" style={{ background: C.bg, color: ready && testMovie ? C.ink : C.inkMuted, border: `1px solid ${C.border}` }}>
-                      Film IPTV de test
-                    </button>
-                  </div>
-                  <p className="text-[11px] mt-1.5" style={{ color: C.inkMuted }}>
-                    Vidéo de test qui échoue : VLC lui-même. Seul le film IPTV échoue : serveur IPTV (identifiants, autre lecture en cours, format).
-                  </p>
-                  {IN_TV_APK && (
-                    <>
-                      <p className="text-xs mt-3 mb-1.5" style={{ color: C.inkMuted }}>Méthode de lancement de VLC (diagnostic) :</p>
-                      <div className="flex gap-2">
-                        {[["notype", "C · sans type (défaut)"], ["player", "A · lecteur"], ["start", "B · VLC choisit"]].map(([m, l]) => (
-                          <button key={m} onClick={() => { try { localStorage.setItem("ce-soir:vlc-mode", m); } catch {} setVlcModeUi(m); showToast(`Méthode ${l}`); }}
-                            className="flex-1 text-center text-xs py-2 rounded-lg"
-                            style={{ background: vlcModeUi === m ? C.amber : C.bg, color: vlcModeUi === m ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
-                            {l}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                  <p className="text-xs mt-3 mb-1.5" style={{ color: C.inkMuted }}>
-                    Adresses à coller dans VLC (Parcourir → Flux réseau), pour tester sans passer par l'app :
-                  </p>
-                  {[["Vidéo de test", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"],
-                    ["Vidéo de test (http)", "http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"],
-                    ...(ready && testMovie ? [["Film IPTV de test", iptvStreamUrl(iptvPlayer, "movie", testMovie.stream_id, "mkv")]] : [])].map(([label, url]) => (
-                    <div key={label} className="flex gap-2 mb-1.5 items-center">
-                      <input readOnly value={url} aria-label={label} onFocus={(e) => e.target.select()}
-                        className="flex-1 min-w-0 rounded-lg px-3 py-2 text-xs font-mono" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }} />
-                      <button onClick={async () => {
-                        try { await navigator.clipboard.writeText(url); showToast(`${label} : adresse copiée`); }
-                        catch { showToast("Copie impossible : sélectionne le texte du champ"); }
-                      }} className="shrink-0 rounded-lg px-3 py-2 text-xs" style={{ background: C.bg, color: C.ink, border: `1px solid ${C.border}` }}>Copier</button>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()}
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
-              Version lancée quand il y en a plusieurs. Sous-titres et reprise de lecture : réglages de VLC (langue des sous-titres préférée : français ; reprendre la lecture).
+              Version lancée quand il y en a plusieurs. Sous-titres : réglages de VLC (langue des sous-titres préférée : français).
             </p>
             <div className="flex gap-2 mb-4">
               {[["vo", "VO pour les titres étrangers"], ["vf", "Toujours VF"]].map(([v, l]) => (
