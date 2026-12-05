@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -21,6 +22,13 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 /**
  * Coquille Android TV de « Quoi regarder » : une WebView plein écran sur le site, qui sait en
@@ -41,7 +49,15 @@ public class MainActivity extends Activity {
             "googleusercontent.com",
     };
 
+    // Le fournisseur IPTV filtre certains user-agents : mêmes essais que le script Home Assistant.
+    private static final String[] IPTV_USER_AGENTS = {
+            "IPTVSmarters",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+            "okhttp/4.9.3",
+    };
+
     private WebView web;
+    private volatile String currentHost = "";
     private FrameLayout root;
     private View fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
@@ -70,7 +86,8 @@ public class MainActivity extends Activity {
         s.setSupportMultipleWindows(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         // Le site détecte l'appli TV grâce à ce suffixe (sélecteur Max / Mathieu, mode TV…).
-        s.setUserAgentString(s.getUserAgentString() + " QuoiRegarderTV/1");
+        s.setUserAgentString(s.getUserAgentString() + " QuoiRegarderTV/2");
+        web.addJavascriptInterface(new Bridge(), "QuoiRegarderTV");
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -86,6 +103,12 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return handleUrl(url);
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                Uri u = Uri.parse(url);
+                currentHost = u.getHost() == null ? "" : u.getHost().toLowerCase();
             }
 
             @Override
@@ -114,6 +137,67 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(HOME_URL);
+    }
+
+    /**
+     * Pont réservé au site : lit l'API Xtream du fournisseur IPTV (liste des épisodes d'une
+     * série) depuis la TV, donc depuis l'IP de la maison — impossible depuis le navigateur
+     * (CORS + contenu http dans une page https). Réponse rendue via window.__tvHttpCb(id, ok, corps).
+     */
+    private class Bridge {
+        @JavascriptInterface
+        public void httpGet(final String id, final String url) {
+            final boolean allowed = "choix-film.pages.dev".equals(currentHost)
+                    && url != null
+                    && (url.startsWith("http://") || url.startsWith("https://"))
+                    && url.contains("/player_api.php?");
+            new Thread(() -> {
+                boolean ok = false;
+                String body = "";
+                if (allowed) {
+                    for (String ua : IPTV_USER_AGENTS) {
+                        try {
+                            body = fetch(url, ua);
+                            ok = true;
+                            break;
+                        } catch (Exception e) {
+                            body = String.valueOf(e.getMessage());
+                        }
+                    }
+                } else {
+                    body = "refusé";
+                }
+                final String js = "window.__tvHttpCb && window.__tvHttpCb(" + JSONObject.quote(id) + ","
+                        + ok + "," + JSONObject.quote(body) + ")";
+                runOnUiThread(() -> web.evaluateJavascript(js, null));
+            }).start();
+        }
+    }
+
+    private static String fetch(String url, String userAgent) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", userAgent);
+            c.setRequestProperty("Accept", "*/*");
+            int code = c.getResponseCode();
+            if (code != 200) throw new Exception("HTTP " + code);
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > 8 * 1024 * 1024) throw new Exception("réponse trop grosse");
+            }
+            String text = out.toString("UTF-8");
+            String t = text.trim();
+            if (!(t.startsWith("{") || t.startsWith("["))) throw new Exception("réponse non JSON");
+            return text;
+        } finally {
+            c.disconnect();
+        }
     }
 
     private boolean handleUrl(String url) {
