@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-23";
+const APP_VERSION = "2026.12.05-24";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -777,7 +777,23 @@ function CeSoir() {
       if (favs?.value) { try { setFavorites(JSON.parse(favs.value)); } catch {} }
       try {
         const ip = await storageGet("iptv-player");
-        if (ip?.value) setIptvPlayer((prev) => ({ ...prev, ...JSON.parse(ip.value) }));
+        const saved = ip?.value ? JSON.parse(ip.value) : {};
+        if (ip?.value) setIptvPlayer((prev) => ({ ...prev, ...saved }));
+        // Pas d'identifiants sur cet appareil (nouvelle TV, appli réinstallée…) : on les reprend
+        // de la configuration du site (fonction Pages /api/iptv-config, derrière Cloudflare Access).
+        if (!saved.username || !saved.password) {
+          fetch("./api/iptv-config", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((cfg) => {
+              if (!cfg?.username || !cfg?.password) return;
+              setIptvPlayer((prev) => {
+                const next = { ...prev, ...(cfg.server ? { server: cfg.server } : {}), username: cfg.username, password: cfg.password };
+                storageSet("iptv-player", JSON.stringify(next));
+                return next;
+              });
+            })
+            .catch(() => {});
+        }
       } catch {}
       const adult = await storageGet("include-adult");
       if (adult?.value === "1") setIncludeAdult(true);
