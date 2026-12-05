@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace "fr.realitedigitale.quoiregarder"
+    namespace "fr.quoiregarder.tv"
     compileSdk 34
 
     defaultConfig {
-        applicationId "fr.realitedigitale.quoiregarder"
+        applicationId "fr.quoiregarder.tv"
         minSdk 21
         targetSdk 34
         // Incrémenté à chaque build par GitHub Actions (numéro de run) : permet d'installer

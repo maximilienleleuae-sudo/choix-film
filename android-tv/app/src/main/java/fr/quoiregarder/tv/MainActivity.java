@@ -1,4 +1,4 @@
-package fr.realitedigitale.quoiregarder;
+package fr.quoiregarder.tv;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -155,8 +155,14 @@ public class MainActivity extends Activity {
          */
         @JavascriptInterface
         public void playInVlc(final String id, final String url, final String title, final String positionMs) {
+            playInVlcMode(id, url, title, positionMs, "player");
+        }
+
+        /** mode : "player" (lecteur VLC direct), "start" (VLC choisit), "notype" (sans type MIME). */
+        @JavascriptInterface
+        public void playInVlcMode(final String id, final String url, final String title, final String positionMs, final String mode) {
             if (!"choix-film.pages.dev".equals(currentHost) || url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
-            runOnUiThread(() -> launchVlc(id, url, title, positionMs));
+            runOnUiThread(() -> launchVlc(id, url, title, positionMs, mode));
         }
 
         @JavascriptInterface
@@ -188,21 +194,24 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void launchVlc(String id, String url, String title, String positionMs) {
+    private void launchVlc(String id, String url, String title, String positionMs, String mode) {
         long pos = 0;
         try { pos = Long.parseLong(positionMs); } catch (Exception ignored) { }
         Intent i = new Intent(Intent.ACTION_VIEW);
-        i.setDataAndType(Uri.parse(url), "video/*");
-        if (title != null) i.putExtra("title", title);
+        if ("notype".equals(mode)) i.setData(Uri.parse(url));
+        else i.setDataAndType(Uri.parse(url), "video/*");
+        if (title != null && !title.isEmpty()) i.putExtra("title", title);
         if (pos > 0) i.putExtra("position", pos);
-        else i.putExtra("from_start", true);
         pendingPlayId = id;
-        i.setComponent(new ComponentName("org.videolan.vlc", "org.videolan.vlc.gui.video.VideoPlayerActivity"));
-        try {
-            startActivityForResult(i, REQUEST_VLC);
-            return;
-        } catch (ActivityNotFoundException ignored) { }
-        i.setComponent(null);
+        if ("player".equals(mode)) {
+            i.setComponent(new ComponentName("org.videolan.vlc", "org.videolan.vlc.gui.video.VideoPlayerActivity"));
+            try {
+                startActivityForResult(i, REQUEST_VLC);
+                return;
+            } catch (ActivityNotFoundException ignored) {
+                i.setComponent(null);
+            }
+        }
         i.setPackage("org.videolan.vlc");
         try {
             startActivityForResult(i, REQUEST_VLC);
@@ -222,7 +231,13 @@ public class MainActivity extends Activity {
         if (requestCode != REQUEST_VLC || pendingPlayId == null) return;
         long pos = data != null ? data.getLongExtra("extra_position", 0) : 0;
         long dur = data != null ? data.getLongExtra("extra_duration", 0) : 0;
-        String js = "window.__tvPlayResult && window.__tvPlayResult(" + JSONObject.quote(pendingPlayId) + "," + pos + "," + dur + ")";
+        // Diagnostic : code de retour et contenu renvoyés par VLC.
+        StringBuilder info = new StringBuilder("code=").append(resultCode);
+        if (data != null && data.getExtras() != null) {
+            for (String k : data.getExtras().keySet()) info.append(" ").append(k).append("=").append(data.getExtras().get(k));
+        }
+        String js = "window.__tvPlayResult && window.__tvPlayResult(" + JSONObject.quote(pendingPlayId) + "," + pos + "," + dur + ","
+                + JSONObject.quote(info.toString()) + ")";
         pendingPlayId = null;
         web.evaluateJavascript(js, null);
     }
