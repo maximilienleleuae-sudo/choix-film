@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-24";
+const APP_VERSION = "2026.12.05-25";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -463,9 +463,10 @@ function openUrlInVlc(url) {
     + `S.browser_fallback_url=${encodeURIComponent("https://play.google.com/store/apps/details?id=org.videolan.vlc")};end`;
 }
 // APK TV v2 : VLC lancé « avec retour » (position atteinte et durée à la fermeture).
-// Méthode de lancement de VLC (APK TV) : réglable dans Réglages pour le diagnostic.
+// Méthode de lancement de VLC (APK TV), réglable dans Réglages. Par défaut « notype » (adresse
+// seule, sans type MIME) : la seule qui fonctionne sur le Google TV Streamer (A échoue, B renvoie 0).
 function vlcLaunchMode() {
-  try { return localStorage.getItem("ce-soir:vlc-mode") || "player"; } catch { return "player"; }
+  try { return localStorage.getItem("ce-soir:vlc-mode") || "notype"; } catch { return "notype"; }
 }
 function tvPlayInVlc(id, url, title, pos) {
   const br = window.QuoiRegarderTV;
@@ -3993,7 +3994,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                     <>
                       <p className="text-xs mt-3 mb-1.5" style={{ color: C.inkMuted }}>Méthode de lancement de VLC (diagnostic) :</p>
                       <div className="flex gap-2">
-                        {[["player", "A · lecteur"], ["start", "B · VLC choisit"], ["notype", "C · sans type"]].map(([m, l]) => (
+                        {[["notype", "C · sans type (défaut)"], ["player", "A · lecteur"], ["start", "B · VLC choisit"]].map(([m, l]) => (
                           <button key={m} onClick={() => { try { localStorage.setItem("ce-soir:vlc-mode", m); } catch {} setVlcModeUi(m); showToast(`Méthode ${l}`); }}
                             className="flex-1 text-center text-xs py-2 rounded-lg"
                             style={{ background: vlcModeUi === m ? C.amber : C.bg, color: vlcModeUi === m ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
