@@ -3,6 +3,7 @@ package fr.realitedigitale.quoiregarder;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -56,8 +57,11 @@ public class MainActivity extends Activity {
             "okhttp/4.9.3",
     };
 
+    private static final int REQUEST_VLC = 4242;
+
     private WebView web;
     private volatile String currentHost = "";
+    private String pendingPlayId = null;
     private FrameLayout root;
     private View fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
@@ -145,6 +149,16 @@ public class MainActivity extends Activity {
      * (CORS + contenu http dans une page https). Réponse rendue via window.__tvHttpCb(id, ok, corps).
      */
     private class Bridge {
+        /**
+         * Lance VLC en attendant son résultat : à la fermeture, VLC renvoie la position atteinte et
+         * la durée (déjà vu automatique, reprise). positionMs : reprise ("0" = depuis le début).
+         */
+        @JavascriptInterface
+        public void playInVlc(final String id, final String url, final String title, final String positionMs) {
+            if (!"choix-film.pages.dev".equals(currentHost) || url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
+            runOnUiThread(() -> launchVlc(id, url, title, positionMs));
+        }
+
         @JavascriptInterface
         public void httpGet(final String id, final String url) {
             final boolean allowed = "choix-film.pages.dev".equals(currentHost)
@@ -172,6 +186,45 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> web.evaluateJavascript(js, null));
             }).start();
         }
+    }
+
+    private void launchVlc(String id, String url, String title, String positionMs) {
+        long pos = 0;
+        try { pos = Long.parseLong(positionMs); } catch (Exception ignored) { }
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(Uri.parse(url), "video/*");
+        if (title != null) i.putExtra("title", title);
+        if (pos > 0) i.putExtra("position", pos);
+        else i.putExtra("from_start", true);
+        pendingPlayId = id;
+        i.setComponent(new ComponentName("org.videolan.vlc", "org.videolan.vlc.gui.video.VideoPlayerActivity"));
+        try {
+            startActivityForResult(i, REQUEST_VLC);
+            return;
+        } catch (ActivityNotFoundException ignored) { }
+        i.setComponent(null);
+        i.setPackage("org.videolan.vlc");
+        try {
+            startActivityForResult(i, REQUEST_VLC);
+        } catch (ActivityNotFoundException e) {
+            pendingPlayId = null;
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=org.videolan.vlc")));
+            } catch (ActivityNotFoundException e2) {
+                Toast.makeText(this, "VLC n'est pas installé", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_VLC || pendingPlayId == null) return;
+        long pos = data != null ? data.getLongExtra("extra_position", 0) : 0;
+        long dur = data != null ? data.getLongExtra("extra_duration", 0) : 0;
+        String js = "window.__tvPlayResult && window.__tvPlayResult(" + JSONObject.quote(pendingPlayId) + "," + pos + "," + dur + ")";
+        pendingPlayId = null;
+        web.evaluateJavascript(js, null);
     }
 
     private static String fetch(String url, String userAgent) throws Exception {
@@ -285,6 +338,47 @@ public class MainActivity extends Activity {
         web.setVisibility(View.VISIBLE);
         if (fullscreenCallback != null) fullscreenCallback.onCustomViewHidden();
         fullscreenCallback = null;
+    }
+
+    /**
+     * Touches « spéciales » de la télécommande (lecture, couleurs, chaînes, chiffres, menu, info…) :
+     * transmises au site via window.__tvKey("KEYCODE_…"), qui décide de l'action. Les flèches, OK,
+     * Retour, volume et les lettres d'un clavier gardent leur comportement normal.
+     */
+    private static boolean isForwardedKey(int keyCode) {
+        String name = KeyEvent.keyCodeToString(keyCode);
+        if (name.startsWith("KEYCODE_MEDIA_") || name.startsWith("KEYCODE_PROG_")
+                || name.startsWith("KEYCODE_CHANNEL_") || name.startsWith("KEYCODE_TV_")
+                || name.startsWith("KEYCODE_BUTTON_") || name.matches("KEYCODE_[0-9]")) return true;
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_INFO:
+            case KeyEvent.KEYCODE_GUIDE:
+            case KeyEvent.KEYCODE_BOOKMARK:
+            case KeyEvent.KEYCODE_CAPTIONS:
+            case KeyEvent.KEYCODE_SETTINGS:
+            case KeyEvent.KEYCODE_PAGE_UP:
+            case KeyEvent.KEYCODE_PAGE_DOWN:
+            case KeyEvent.KEYCODE_LAST_CHANNEL:
+            case KeyEvent.KEYCODE_DVR:
+                return true;
+            default:
+                // Touches sans nom connu (codes propres à un fabricant) : transmises aussi.
+                return name.matches("\\d+");
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (fullscreenView == null && isForwardedKey(code)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                String name = KeyEvent.keyCodeToString(code);
+                web.evaluateJavascript("window.__tvKey && window.__tvKey(" + JSONObject.quote(name) + ")", null);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override

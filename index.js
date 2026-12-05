@@ -244,6 +244,102 @@ export default {
           return new Response(JSON.stringify(out), { headers: jsonHeaders });
         }
 
+        // Épisodes des séries IPTV. Le fournisseur refuse Cloudflare : c'est Home Assistant (à la
+        // maison) qui les lit — chaque nuit pour les séries de nos listes plus un lot du catalogue
+        // (tout y passe en un mois environ, puis les plus anciennes sont rafraîchies), et toutes
+        // les minutes pour la file des demandes faites depuis l'app.
+        //   iptv-ep:<series_id>  -> { at, seasons: [{ num, episodes: [{ id, n, t, ext, d }] }] } ou { at, error }
+        //   iptv-ep-queue        -> [{ id, at }] (demandes en attente, 30 max)
+        const syncAuthorized = () => !!env.SYNC_TOKEN && request.headers.get("X-Sync-Token") === env.SYNC_TOKEN;
+        const unauthorized = () => new Response(JSON.stringify({ error: "Non autorisé" }), { status: 401, headers: jsonHeaders });
+        if (url.pathname === "/shared/iptv-episodes" && request.method === "GET") {
+          const id = String(url.searchParams.get("series_id") || "").replace(/\D/g, "");
+          if (!id) return new Response(JSON.stringify({ status: "none" }), { headers: jsonHeaders });
+          const data = await env.CE_SOIR_KV.get(`iptv-ep:${id}`, "json");
+          const queue = await readList("iptv-ep-queue");
+          const pending = queue.some((q) => q.id === id);
+          if (data) return new Response(JSON.stringify({ status: data.error ? "error" : "ready", pending, ...data }), { headers: jsonHeaders });
+          return new Response(JSON.stringify({ status: pending ? "pending" : "none" }), { headers: jsonHeaders });
+        }
+        if (url.pathname === "/shared/iptv-episodes-request" && request.method === "POST") {
+          const { series_id } = await request.json();
+          const id = String(series_id || "").replace(/\D/g, "");
+          if (!id) return new Response(JSON.stringify({ error: "series_id manquant" }), { status: 400, headers: jsonHeaders });
+          const queue = await readList("iptv-ep-queue");
+          if (!queue.some((q) => q.id === id)) {
+            queue.push({ id, at: Date.now() });
+            await writeList("iptv-ep-queue", queue.slice(-30));
+          }
+          return new Response(JSON.stringify({ status: "pending" }), { headers: jsonHeaders });
+        }
+        if (url.pathname === "/shared/iptv-episodes-queue" && request.method === "GET") {
+          if (!syncAuthorized()) return unauthorized();
+          // Demandes de plus d'une heure : abandonnées (Home Assistant éteint, série introuvable…).
+          const queue = (await readList("iptv-ep-queue")).filter((q) => Date.now() - (q.at || 0) < 3600 * 1000);
+          return new Response(JSON.stringify({ queue: queue.map((q) => q.id) }), { headers: jsonHeaders });
+        }
+        if (url.pathname === "/shared/iptv-episodes-targets" && request.method === "GET") {
+          if (!syncAuthorized()) return unauthorized();
+          // Séries des listes (titre + année, rapprochés du catalogue par Home Assistant) et séries
+          // déjà en mémoire (rafraîchies chaque nuit pour voir arriver les nouveaux épisodes).
+          const lists = await Promise.all(["follows", "favorites", "likes", ...KNOWN_EMAILS.map((e) => `perso:${e}`)].map(readList));
+          const seenKeys = new Set();
+          const titles = [];
+          for (const it of lists.flat()) {
+            if (!it || typeof it !== "object" || it.media_type !== "tv") continue;
+            const k = it.key || `tv-${it.id}`;
+            if (seenKeys.has(k)) continue;
+            seenKeys.add(k);
+            titles.push({ title: it.title || it.name || "", year: String(it.first_air_date || it.release_date || it.year || "").slice(0, 4) });
+          }
+          const stored = [];
+          let cursor;
+          do {
+            const page = await env.CE_SOIR_KV.list({ prefix: "iptv-ep:", cursor });
+            stored.push(...page.keys.map((k) => ({ id: k.name.slice("iptv-ep:".length), at: k.metadata?.at || 0 })));
+            cursor = page.list_complete ? undefined : page.cursor;
+          } while (cursor);
+          return new Response(JSON.stringify({ titles, stored }), { headers: jsonHeaders });
+        }
+        if (url.pathname === "/shared/iptv-episodes-store" && request.method === "POST") {
+          if (!syncAuthorized()) return unauthorized();
+          const { series_id, seasons, error } = await request.json();
+          const id = String(series_id || "").replace(/\D/g, "");
+          if (!id) return new Response(JSON.stringify({ error: "series_id manquant" }), { status: 400, headers: jsonHeaders });
+          if (Array.isArray(seasons) && seasons.length) {
+            // Date aussi en métadonnée : la liste des clés (targets) la donne sans relire chaque série.
+            await env.CE_SOIR_KV.put(`iptv-ep:${id}`, JSON.stringify({ at: Date.now(), seasons }), { metadata: { at: Date.now() } });
+          } else if (error && !(await env.CE_SOIR_KV.get(`iptv-ep:${id}`))) {
+            // Erreur : gardée 1 jour seulement, sans écraser des épisodes déjà connus.
+            await env.CE_SOIR_KV.put(`iptv-ep:${id}`, JSON.stringify({ at: Date.now(), error: String(error).slice(0, 200) }), { expirationTtl: 24 * 3600, metadata: { at: Date.now() } });
+          }
+          const queue = await readList("iptv-ep-queue");
+          if (queue.some((q) => q.id === id)) await writeList("iptv-ep-queue", queue.filter((q) => q.id !== id));
+          return new Response(JSON.stringify({ ok: true }), { headers: jsonHeaders });
+        }
+
+        // Lecture dans VLC depuis l'appli TV : position atteinte (reprise) et épisodes vus, communs
+        // au foyer. Une seule clé KV « play-progress » : { "<clé>": { pos, dur, done, at } }, où la clé
+        // est "movie-<id TMDB>" ou "ep-<id épisode IPTV>". 800 entrées max (les plus récentes).
+        if (url.pathname === "/shared/progress" && request.method === "GET") {
+          const raw = await env.CE_SOIR_KV.get("play-progress");
+          return new Response(raw || "{}", { headers: jsonHeaders });
+        }
+        if (url.pathname === "/shared/progress-set" && request.method === "POST") {
+          const { key, pos, dur, done, remove } = await request.json();
+          if (!/^(movie|tv|ep)-\w+$/.test(String(key || ""))) {
+            return new Response(JSON.stringify({ error: "Clé invalide" }), { status: 400, headers: jsonHeaders });
+          }
+          const raw = await env.CE_SOIR_KV.get("play-progress");
+          let map = raw ? JSON.parse(raw) : {};
+          if (remove) delete map[key];
+          else map[key] = { pos: Math.max(0, Number(pos) || 0), dur: Math.max(0, Number(dur) || 0), done: !!done, at: Date.now() };
+          const entries = Object.entries(map).sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).slice(0, 800);
+          map = Object.fromEntries(entries);
+          await env.CE_SOIR_KV.put("play-progress", JSON.stringify(map));
+          return new Response(JSON.stringify(map), { headers: jsonHeaders });
+        }
+
         // Prochains épisodes : l'app envoie, par personne, la liste des séries suivies avec la date
         // du prochain épisode (déjà calculée côté app depuis TMDB). Le cron du soir n'a donc aucun
         // appel TMDB à faire : il compare juste ces dates à la date du jour.

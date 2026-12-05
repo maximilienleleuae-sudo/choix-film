@@ -9,6 +9,12 @@ les connexions « grand public » comme celle de la maison.
   2. compare avec le catalogue déjà publié sur GitHub et ne publie QUE s'il a changé ;
   3. envoie un signal « tout va bien » au Worker de l'app (sinon l'app affiche une alerte au bout de 30 h).
 
+  4. met à jour les épisodes : séries de nos listes, puis un lot du catalogue (un appel par série,
+     ~15 000 séries : tout y passe en un mois environ, puis les plus anciennes sont rafraîchies).
+
+Avec l'option --queue (lancée chaque minute) : traite seulement les demandes « Épisodes » faites
+depuis l'app sur une série précise. Sans demande en attente, un seul appel au Worker, sans journal.
+
 Aucune dépendance : uniquement la bibliothèque standard Python 3 (présente dans Home Assistant).
 Journal : iptv_sync.log, à côté du script.
 """
@@ -16,7 +22,10 @@ import base64
 import datetime
 import json
 import os
+import re
 import sys
+import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,6 +33,10 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(HERE, "iptv_sync.config.json")
 LOG_FILE = os.path.join(HERE, "iptv_sync.log")
+QUEUE_LOCK = os.path.join(HERE, "iptv_sync.queue.lock")
+# Appels « épisodes » par nuit : séries de nos listes, puis un lot du catalogue (jamais vues, puis
+# les plus anciennes). Plafonné pour ménager le serveur IPTV (~4 % du catalogue par nuit).
+MAX_NIGHTLY_SERIES = 450
 
 REPO = "maximilienleleuae-sudo/choix-film"
 BRANCH = "main"
@@ -92,6 +105,153 @@ def fetch_xtream(base, username, password, action):
     raise RuntimeError(f"{action} impossible — " + " | ".join(errors))
 
 
+def fetch_xtream_obj(base, username, password, params):
+    """Appel Xtream qui renvoie un objet (get_series_info), mêmes essais de signature que fetch_xtream."""
+    global _working_ua
+    query = urllib.parse.urlencode({"username": username, "password": password, **params})
+    url = f"{base}/player_api.php?{query}"
+    errors = []
+    for ua in ([_working_ua] if _working_ua else USER_AGENTS):
+        try:
+            raw = http(url, headers={"User-Agent": ua, "Accept": "*/*"}, timeout=60)
+            data = json.loads(raw)
+        except urllib.error.HTTPError as err:
+            errors.append(f"HTTP {err.code}")
+            continue
+        except ValueError:
+            errors.append("réponse non JSON")
+            continue
+        _working_ua = ua
+        return data
+    raise RuntimeError(" | ".join(errors) or "échec")
+
+
+def worker(cfg, path, payload=None):
+    headers = {"X-Sync-Token": cfg["sync_token"], "User-Agent": "quoi-regarder-iptv-sync"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    return json.loads(http(f"{WORKER_URL}{path}", data=data, headers=headers,
+                           method="POST" if payload is not None else "GET", timeout=30))
+
+
+# Même normalisation des titres que l'app (normalizeForIptvMatch dans index.html).
+def normalize(title):
+    s = re.sub(r"^(\s*\|[^|]*\|\s*)+", "", title or "")
+    s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn").lower()
+    s = re.sub(r"\([^)]*\)", " ", s)
+    s = re.sub(r"\[[^\]]*\]", " ", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+    return re.sub(r"\s+", " ", s)
+
+
+LANG_ORDER = ["FR", "FR-4K", "FR-4K DV", "QC", "VO", "EN"]
+
+
+def match_series(shows, title, year):
+    """Série du catalogue pour un titre de nos listes : version française de préférence, année ±1."""
+    wanted = normalize(title)
+    if not wanted:
+        return None
+    best, best_rank = None, None
+    for show in shows:
+        name = show.get("name") or ""
+        if normalize(re.sub(r"\|\s*\d{4}\s*$", "", name)) != wanted:
+            continue
+        lang = (re.match(r"^\s*\|([^|]*)\|", name) or [None, ""])[1].strip()
+        if lang and lang not in LANG_ORDER:
+            continue
+        m = re.search(r"\((\d{4})\)", name) or re.search(r"\|\s*(\d{4})\s*$", name)
+        gap = abs(int(m.group(1)) - int(year)) if (m and year and str(year).isdigit()) else 0
+        rank = (1000 if gap > 1 else 0) + (LANG_ORDER.index(lang) * 10 if lang else 100) + gap
+        if best_rank is None or rank < best_rank:
+            best, best_rank = show, rank
+    return best and best.get("series_id")
+
+
+def slim_episodes(info):
+    """Réponse get_series_info -> [{num, episodes: [{id, n, t, ext, d}]}], le strict nécessaire à l'app."""
+    raw = (info or {}).get("episodes") or {}
+    groups = raw if isinstance(raw, list) else list(raw.values())
+    by_season = {}
+    for group in groups:
+        for ep in group if isinstance(group, list) else [group]:
+            if not isinstance(ep, dict) or not ep.get("id"):
+                continue
+            num = int(ep.get("season") or 1)
+            by_season.setdefault(num, []).append({
+                "id": str(ep["id"]),
+                "n": int(ep.get("episode_num") or 0),
+                "t": (ep.get("title") or "")[:120],
+                "ext": ep.get("container_extension") or "mkv",
+                "d": ((ep.get("info") or {}).get("duration") or "") if isinstance(ep.get("info"), dict) else "",
+            })
+    return [{"num": n, "episodes": sorted(eps, key=lambda e: e["n"])} for n, eps in sorted(by_season.items())]
+
+
+def update_episodes(cfg, series_ids, label):
+    base = cfg["server"].rstrip("/")
+    ok = ko = 0
+    for sid in series_ids:
+        try:
+            seasons = slim_episodes(fetch_xtream_obj(base, cfg["username"], cfg["password"],
+                                                     {"action": "get_series_info", "series_id": sid}))
+            if not seasons:
+                raise RuntimeError("aucun épisode")
+            worker(cfg, "/shared/iptv-episodes-store", {"series_id": sid, "seasons": seasons})
+            ok += 1
+        except Exception as err:
+            ko += 1
+            try:
+                worker(cfg, "/shared/iptv-episodes-store", {"series_id": sid, "error": str(err)[:150]})
+            except Exception:
+                pass
+        time.sleep(1)  # ménage le serveur IPTV
+    log(f"Épisodes ({label}) : {ok} série(s) à jour{f', {ko} en échec' if ko else ''}.")
+
+
+def run_queue(cfg):
+    """Toutes les minutes : demandes « Épisodes » faites depuis l'app."""
+    if os.path.exists(QUEUE_LOCK) and time.time() - os.path.getmtime(QUEUE_LOCK) < 600:
+        return  # passage précédent encore en cours
+    queue = worker(cfg, "/shared/iptv-episodes-queue").get("queue") or []
+    if not queue:
+        return
+    open(QUEUE_LOCK, "w").close()
+    try:
+        update_episodes(cfg, queue[:10], "demandes de l'app")
+    finally:
+        os.remove(QUEUE_LOCK)
+
+
+def refresh_list_series(cfg, shows):
+    """Chaque nuit : séries de nos listes (toujours), puis un lot du catalogue."""
+    targets = worker(cfg, "/shared/iptv-episodes-targets")
+    stored = {str(x["id"]): x.get("at") or 0 for x in targets.get("stored") or [] if isinstance(x, dict)}
+    ids = []
+    for t in targets.get("titles") or []:
+        sid = match_series(shows, t.get("title"), t.get("year"))
+        if sid is not None and str(sid) not in ids:
+            ids.append(str(sid))
+    in_lists = len(ids)
+    usable = []
+    for show in shows:
+        lang = (re.match(r"^\s*\|([^|]*)\|", show.get("name") or "") or [None, ""])[1].strip()
+        if show.get("series_id") is not None and (not lang or lang in LANG_ORDER):
+            usable.append(str(show["series_id"]))
+    chosen = set(ids)
+    never = [i for i in usable if i not in stored and i not in chosen]
+    room = max(0, MAX_NIGHTLY_SERIES - len(ids))
+    ids += never[:room]
+    chosen = set(ids)
+    oldest = sorted((at, i) for i, at in stored.items() if i not in chosen)
+    room = max(0, MAX_NIGHTLY_SERIES - len(ids))
+    ids += [i for _, i in oldest[:room]]
+    done = len([i for i in usable if i in stored])
+    update_episodes(cfg, ids, f"{in_lists} de nos listes + lot du catalogue ; {done}/{len(usable)} séries déjà en mémoire")
+
+
 def diagnose(cfg):
     """En cas d'échec IPTV : quelques vérifications, sans jamais écrire les identifiants dans le journal."""
     import socket
@@ -105,7 +265,7 @@ def diagnose(cfg):
     except Exception as err:
         log(f"Diagnostic : impossible de résoudre {host} ({err}).")
     try:
-        ip = http("https://api.ipify.org", timeout=15).decode().strip()
+        ip = http("https://api.ipify.org", headers={"User-Agent": "quoi-regarder-iptv-sync"}, timeout=15).decode().strip()
         log(f"Diagnostic : adresse IP publique de Home Assistant = {ip} (à comparer avec celle de la box).")
     except Exception as err:
         log(f"Diagnostic : IP publique inconnue ({err}).")
@@ -124,12 +284,17 @@ def diagnose(cfg):
             log(f"Diagnostic : identification seule avec « {ua[:20]} » -> {err}.")
 
 
-def main():
+def load_config():
     with open(CONFIG_FILE, encoding="utf-8-sig") as f:  # -sig : tolère un fichier enregistré avec BOM (Windows)
         cfg = json.load(f)
     placeholders = [k for k, v in cfg.items() if isinstance(v, str) and v.isupper() and "_" in v]
     if placeholders:
         raise RuntimeError(f"iptv_sync.config.json contient encore des valeurs d'exemple : {', '.join(placeholders)}")
+    return cfg
+
+
+def main():
+    cfg = load_config()
     base = cfg["server"].rstrip("/")
     gh_headers = {
         "Authorization": f"Bearer {cfg['github_token']}",
@@ -158,7 +323,7 @@ def main():
     # 2. Publication GitHub, seulement si les listes ont changé
     meta = json.loads(http(f"https://api.github.com/repos/{REPO}/contents/{CATALOG_PATH}?ref={BRANCH}", headers=gh_headers))
     try:
-        current = json.loads(http(f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/{CATALOG_PATH}"))
+        current = json.loads(http(f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/{CATALOG_PATH}", headers={"User-Agent": "quoi-regarder-iptv-sync"}))
         unchanged = current.get("movies") == movies and (current.get("series") or []) == shows
     except Exception:
         unchanged = False
@@ -180,13 +345,24 @@ def main():
     # 3. Signal « tout va bien » pour l'alerte de l'app
     http(f"{WORKER_URL}/shared/sync-status",
          data=json.dumps({"source": "iptv", "summary": summary}).encode("utf-8"),
-         headers={"Content-Type": "application/json", "X-Sync-Token": cfg["sync_token"]}, method="POST", timeout=30)
+         # User-Agent explicite : Cloudflare refuse (403) la signature par défaut « Python-urllib ».
+         headers={"Content-Type": "application/json", "X-Sync-Token": cfg["sync_token"], "User-Agent": "quoi-regarder-iptv-sync"},
+         method="POST", timeout=30)
     log("Signal de réussite envoyé à l'app.")
+
+    # 4. Épisodes des séries de nos listes (bonus : un échec ici n'empêche rien d'autre)
+    try:
+        refresh_list_series(cfg, shows)
+    except Exception as err:
+        log(f"Épisodes non mis à jour ({err}).")
 
 
 if __name__ == "__main__":
     try:
-        main()
+        if "--queue" in sys.argv:
+            run_queue(load_config())
+        else:
+            main()
     except urllib.error.HTTPError as err:
         log(f"ÉCHEC : HTTP {err.code} sur {err.url.split('?')[0]}")
         sys.exit(1)

@@ -215,22 +215,27 @@ function findIptvMatch(catalog, title, mediaType) {
 }
 
 // Lecture IPTV : parmi les entrées du catalogue portant exactement ce titre (français ou original),
-// on préfère une version française puis VO, et l'année la plus proche. Renvoie l'entrée (stream_id).
+// on préfère une version française puis VO — ou l'inverse (preferVO : réglage « VO pour les titres
+// étrangers ») — et l'année la plus proche. Renvoie l'entrée (stream_id / series_id).
 const IPTV_PLAY_LANG_ORDER = ["FR", "FR-4K", "FR-4K DV", "QC", "VO", "EN"];
-function findIptvMovieToPlay(catalog, titles, year) {
-  return findIptvEntryToPlay(catalog?.movies, titles, year);
+const IPTV_PLAY_LANG_ORDER_VO = ["VO", "EN", "FR", "FR-4K", "FR-4K DV", "QC"];
+function findIptvMovieToPlay(catalog, titles, year, preferVO) {
+  return findIptvEntryToPlay(catalog?.movies, titles, year, preferVO);
 }
-function findIptvSeriesToPlay(catalog, titles, year) {
-  return findIptvEntryToPlay(catalog?.series, titles, year);
+function findIptvSeriesToPlay(catalog, titles, year, preferVO) {
+  return findIptvEntryToPlay(catalog?.series, titles, year, preferVO);
 }
-function findIptvEntryToPlay(list, titles, year) {
+function iptvEntryLang(it) {
+  return ((it?.name || "").match(/^\s*\|([^|]*)\|/) || [])[1]?.trim() || "";
+}
+function findIptvEntryToPlay(list, titles, year, preferVO) {
   if (!Array.isArray(list)) return null;
   const wanted = new Set(titles.filter(Boolean).map(normalizeForIptvMatch).filter(Boolean));
   if (!wanted.size) return null;
   const candidates = list.filter((it) => wanted.has(normalizeForIptvMatch((it.name || "").replace(/\|\s*\d{4}\s*$/, ""))));
   const rank = (it) => {
     const lang = ((it.name || "").match(/^\s*\|([^|]*)\|/) || [])[1]?.trim() || "";
-    const li = IPTV_PLAY_LANG_ORDER.indexOf(lang);
+    const li = (preferVO ? IPTV_PLAY_LANG_ORDER_VO : IPTV_PLAY_LANG_ORDER).indexOf(lang);
     const y = Number(((it.name || "").match(/\((\d{4})\)/) || (it.name || "").match(/\|\s*(\d{4})\s*$/) || [])[1]) || null;
     const yearGap = year && y ? Math.abs(y - year) : 0;
     return (yearGap > 1 ? 1000 : 0) + (li === -1 ? 100 : li * 10) + yearGap;
@@ -369,9 +374,41 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-11";
+const APP_VERSION = "2026.12.05-18";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
-const IS_TV_APP = /QuoiRegarderTV/.test(navigator.userAgent || "");
+const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
+// Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
+// du clavier simulent la croix de la télécommande (Entrée = OK, Échap = Retour).
+const TV_SIMULATED = !IN_TV_APK && (() => { try { return localStorage.getItem("ce-soir:tv-mode") === "1"; } catch { return false; } })();
+const IS_TV_APP = IN_TV_APK || TV_SIMULATED;
+
+// Navigation « croix directionnelle » pour le mode TV simulé : la WebView de la TV le fait d'elle-
+// même, pas un navigateur d'ordinateur. Choisit l'élément focusable le plus proche dans la direction.
+function tvSpatialMove(dir) {
+  const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+  const cur = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  const overlays = [...document.querySelectorAll(".fixed.inset-0")];
+  const root = (cur && cur.closest(".fixed.inset-0")) || overlays[overlays.length - 1] || document.body;
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
+  const all = [...root.querySelectorAll(FOCUSABLE)].filter((el) => el !== cur && visible(el)
+    && (root !== document.body || !el.closest(".fixed.inset-0")));
+  if (!cur) { const first = all[0]; if (first) { first.focus(); first.scrollIntoView({ block: "nearest", inline: "nearest" }); } return; }
+  const a = cur.getBoundingClientRect();
+  const ac = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
+  let best = null, bestScore = Infinity;
+  for (const el of all) {
+    const b = el.getBoundingClientRect();
+    const bc = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    let main, side;
+    if (dir === "right") { if (bc.x <= ac.x + 1) continue; main = Math.max(0, b.left - a.right); side = Math.abs(bc.y - ac.y); }
+    else if (dir === "left") { if (bc.x >= ac.x - 1) continue; main = Math.max(0, a.left - b.right); side = Math.abs(bc.y - ac.y); }
+    else if (dir === "down") { if (bc.y <= ac.y + 1) continue; main = Math.max(0, b.top - a.bottom); side = Math.abs(bc.x - ac.x); }
+    else { if (bc.y >= ac.y - 1) continue; main = Math.max(0, a.top - b.bottom); side = Math.abs(bc.x - ac.x); }
+    const score = main + side * 2;
+    if (score < bestScore) { bestScore = score; best = el; }
+  }
+  if (best) { best.focus({ preventScroll: true }); best.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+}
 
 // Pont natif de l'APK TV (window.QuoiRegarderTV.httpGet) : lit l'API Xtream du fournisseur IPTV
 // depuis la TV, donc depuis l'IP de la maison (impossible en direct : CORS + http dans une page
@@ -397,14 +434,37 @@ function tvHttpGetJson(url) {
     window.QuoiRegarderTV.httpGet(id, url);
   });
 }
+// Réponse Xtream get_series_info -> [{ num, episodes: [{ id, n, t, ext, d }] }] : même format que
+// celui que Home Assistant dépose dans le Worker (voir iptv_sync.py, slim_episodes).
+function slimXtreamEpisodes(info) {
+  const raw = info?.episodes || {};
+  const all = (Array.isArray(raw) ? raw : Object.values(raw)).flat().filter((e) => e && e.id);
+  const bySeason = new Map();
+  for (const e of all) {
+    const num = Number(e.season) || 1;
+    if (!bySeason.has(num)) bySeason.set(num, []);
+    bySeason.get(num).push({ id: String(e.id), n: Number(e.episode_num) || 0, t: e.title || "", ext: e.container_extension || "mkv", d: (e.info && e.info.duration) || "" });
+  }
+  return [...bySeason.entries()].sort((a, b) => a[0] - b[0]).map(([num, episodes]) => ({ num, episodes: episodes.sort((a, b) => a.n - b.n) }));
+}
 // Lance une adresse IPTV (film ou épisode) dans VLC via un lien intent:// (Chrome Android et APK TV).
-function openInVlc(iptvPlayer, kind, id, ext) {
+function iptvStreamUrl(iptvPlayer, kind, id, ext) {
   const base = iptvPlayer.server.trim().replace(/\/+$/, "");
-  const host = base.replace(/^https?:\/\//, "");
-  const path = `/${kind}/${encodeURIComponent(iptvPlayer.username.trim())}/${encodeURIComponent(iptvPlayer.password.trim())}/${id}.${ext || "mkv"}`;
-  const scheme = base.startsWith("https://") ? "https" : "http";
-  window.location.href = `intent://${host}${path}#Intent;scheme=${scheme};package=org.videolan.vlc;type=video/*;`
+  return `${base}/${kind}/${encodeURIComponent(iptvPlayer.username.trim())}/${encodeURIComponent(iptvPlayer.password.trim())}/${id}.${ext || "mkv"}`;
+}
+function openInVlc(iptvPlayer, kind, id, ext) {
+  const url = iptvStreamUrl(iptvPlayer, kind, id, ext);
+  const scheme = url.startsWith("https://") ? "https" : "http";
+  window.location.href = `intent://${url.replace(/^https?:\/\//, "")}#Intent;scheme=${scheme};package=org.videolan.vlc;type=video/*;`
     + `S.browser_fallback_url=${encodeURIComponent("https://play.google.com/store/apps/details?id=org.videolan.vlc")};end`;
+}
+// APK TV v2 : VLC lancé « avec retour » (position atteinte et durée à la fermeture).
+function canTrackPlayback() {
+  return hasTvBridge() && typeof window.QuoiRegarderTV.playInVlc === "function";
+}
+function formatMinutes(ms) {
+  const m = Math.round(ms / 60000);
+  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`;
 }
 
 function titleOf(item) { return item.title || item.name || "Sans titre"; }
@@ -656,6 +716,15 @@ function CeSoir() {
   const [tvEpisodes, setTvEpisodes] = useState(null); // { seriesId, status, seasons, season, error }
   const [tvTrailer, setTvTrailer] = useState(null);   // bande-annonce plein écran (appli TV)
   const tvReturnFocusRef = useRef(null);
+  const [showIptvPassword, setShowIptvPassword] = useState(false);
+  // Lecture suivie (APK TV v2) : { "movie-<tmdb>" | "ep-<id IPTV>": { pos, dur, done, at } }, commun au foyer.
+  const [playProgress, setPlayProgress] = useState({});
+  const pendingPlayRef = useRef(null);
+  const playHandlersRef = useRef({});
+  const [tvKeyTest, setTvKeyTest] = useState(false); // Réglages TV : affiche le nom des touches pressées
+  const tvKeyTestRef = useRef(false);
+  tvKeyTestRef.current = tvKeyTest;
+  const episodesReqRef = useRef(0); // annule l'attente d'une demande d'épisodes si on change de fiche
   const lmIndex = useMemo(() => {
     const m = new Map();
     for (const it of lmCatalog?.items || []) if (it.tmdb_id) m.set(`${it.media_type}-${it.tmdb_id}`, it);
@@ -1326,6 +1395,145 @@ function CeSoir() {
   // consomme cette entree et ferme le panneau au lieu de quitter l'app. Quand rien n'est ouvert,
   // le retour est absorbe et signale par un message — on ne quitte jamais l'app par accident.
   // ---------------------------------------------------------------------------
+  // Appli TV : un champ de saisie survolé à la télécommande ne doit pas ouvrir le clavier. Il reste
+  // en lecture seule tant qu'on n'a pas appuyé sur OK ; OK le rend modifiable (clavier), et il
+  // redevient « survolable » dès qu'on le quitte.
+  useEffect(() => {
+    if (!IS_TV_APP) return;
+    const isTextField = (el) => el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(button|checkbox|radio|range|submit|reset|file|color)$/i.test(el.type)));
+    const onFocusIn = (e) => {
+      const el = e.target;
+      if (!isTextField(el) || el.dataset.tvEditing === "1" || el.readOnly) return;
+      el.readOnly = true;
+      el.dataset.tvLocked = "1";
+    };
+    const onFocusOut = (e) => {
+      const el = e.target;
+      if (!isTextField(el)) return;
+      if (el.dataset.tvLocked === "1") el.readOnly = false;
+      delete el.dataset.tvLocked;
+      delete el.dataset.tvEditing;
+    };
+    const onKeyDown = (e) => {
+      const el = e.target;
+      if (!isTextField(el) || el.dataset.tvLocked !== "1") return;
+      if (e.key !== "Enter" && e.keyCode !== 23 && e.keyCode !== 13) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.readOnly = false;
+      delete el.dataset.tvLocked;
+      el.dataset.tvEditing = "1";
+      // Refocus pour que la WebView ouvre le clavier sur un champ désormais modifiable.
+      el.blur();
+      setTimeout(() => { el.dataset.tvEditing = "1"; el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch {} el.click(); }, 30);
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("focusout", onFocusOut, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("focusout", onFocusOut, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
+
+  // Mode TV simulé (ordinateur) : flèches = croix, Entrée = OK, Échap = Retour.
+  useEffect(() => {
+    if (!TV_SIMULATED) return;
+    const DIRS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+    const onKey = (e) => {
+      const el = document.activeElement;
+      const editing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && !el.readOnly;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (editing) { el.blur(); el.focus(); return; } // quitte la saisie, le champ redevient survolable
+        if (window.__tvBack) window.__tvBack();
+        return;
+      }
+      const dir = DIRS[e.key];
+      if (!dir) return;
+      if (editing && (dir === "left" || dir === "right")) return; // curseur dans le texte
+      if (el && el.tagName === "SELECT" && (dir === "up" || dir === "down") && el.matches(":focus") && e.altKey) return;
+      e.preventDefault();
+      tvSpatialMove(dir);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  // Lecture suivie : positions et épisodes vus (partagés), chargés une fois.
+  useEffect(() => {
+    sharedFetch("/progress").then((m) => { if (m && typeof m === "object") setPlayProgress(m); }).catch(() => {});
+  }, []);
+
+  function saveProgress(key, data) {
+    setPlayProgress((prev) => {
+      const next = { ...prev };
+      if (data) next[key] = { ...data, at: Date.now() }; else delete next[key];
+      return next;
+    });
+    sharedFetch("/progress-set", { method: "POST", body: data ? { key, ...data } : { key, remove: true } }).catch(() => {});
+  }
+
+  // Lance VLC. Sur l'APK v2, avec reprise et retour de position ; ailleurs, simple lien comme avant.
+  // ctx : { key, title, kind, id, ext, fromStart, seenItem (film ou série à marquer vu), isLastEpisode }
+  function startPlayback(ctx) {
+    if (!canTrackPlayback()) { openInVlc(iptvPlayer, ctx.kind, ctx.id, ctx.ext); return; }
+    const prog = playProgress[ctx.key];
+    const pos = !ctx.fromStart && prog && !prog.done && prog.pos > 60000 ? Math.max(0, prog.pos - 5000) : 0;
+    pendingPlayRef.current = { ...ctx, startedAt: Date.now(), startPos: pos };
+    window.QuoiRegarderTV.playInVlc(ctx.key, iptvStreamUrl(iptvPlayer, ctx.kind, ctx.id, ctx.ext), ctx.title || "", String(Math.round(pos)));
+  }
+
+  // Retour de VLC : vu à partir de 90 %, sinon position mémorisée (au-delà d'une minute).
+  function onPlayResult(key, pos, dur) {
+    const ctx = pendingPlayRef.current;
+    pendingPlayRef.current = null;
+    if (!ctx || ctx.key !== key) return;
+    // Fin de lecture : certains VLC renvoient 0 ; on se fie alors au temps passé dans VLC.
+    const watchedMs = pos > 0 ? pos : ctx.startPos + (Date.now() - ctx.startedAt);
+    if (!dur) {
+      if (pos > 60000) saveProgress(key, { pos, dur: 0, done: false });
+      return;
+    }
+    if (watchedMs >= dur * 0.9) {
+      if (key.startsWith("ep-")) {
+        saveProgress(key, { pos: 0, dur, done: true });
+        if (ctx.isLastEpisode && ctx.seenItem) { recordSeen(ctx.seenItem); showToast("Dernier épisode vu : série marquée « Déjà vu »"); }
+        else showToast("Épisode marqué comme vu");
+      } else {
+        saveProgress(key, null);
+        if (ctx.seenItem) recordSeen(ctx.seenItem);
+        showToast("Marqué comme déjà vu");
+      }
+    } else if (pos > 60000) {
+      saveProgress(key, { pos, dur, done: false });
+      showToast(`Reprise mémorisée à ${formatMinutes(pos)}`);
+    }
+  }
+  playHandlersRef.current = { onPlayResult };
+  useEffect(() => {
+    window.__tvPlayResult = (key, pos, dur) => playHandlersRef.current.onPlayResult(String(key), Number(pos) || 0, Number(dur) || 0);
+    return () => { delete window.__tvPlayResult; };
+  }, []);
+
+  // Touches spéciales de la télécommande, transmises par l'APK (v2+) : window.__tvKey("KEYCODE_…").
+  // Pour l'instant : mode test (nom de la touche affiché) et chiffres tapés dans un champ en cours
+  // de saisie. Les actions associées viendront une fois les touches de chaque télécommande connues.
+  useEffect(() => {
+    if (!IS_TV_APP) return;
+    window.__tvKey = (name) => {
+      const el = document.activeElement;
+      const digit = (String(name).match(/^KEYCODE_(\d)$/) || [])[1];
+      if (digit && el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && !el.readOnly) {
+        document.execCommand("insertText", false, digit);
+        return;
+      }
+      if (tvKeyTestRef.current) showToast(`Touche : ${String(name).replace(/^KEYCODE_/, "")}`);
+    };
+    return () => { delete window.__tvKey; };
+  }, []);
+
   // Appli TV : à l'ouverture d'une fiche, la télécommande arrive sur le bouton principal
   // (Regarder / Épisodes) ; à la fermeture, elle revient sur l'affiche d'où l'on venait.
   useEffect(() => {
@@ -1352,27 +1560,52 @@ function CeSoir() {
     if (IS_TV_APP && !tvTrailer) document.querySelector("[data-tv-trailer]")?.focus();
   }, [tvTrailer]);
 
-  // Épisodes d'une série IPTV (appli TV uniquement, via le pont natif).
-  async function loadTvEpisodes(seriesId) {
+  // Épisodes d'une série IPTV. Appli TV : lus en direct via le pont natif. Ailleurs (navigateur) :
+  // le fournisseur refuse le navigateur et Cloudflare, donc on passe par Home Assistant — épisodes
+  // déjà en mémoire dans le Worker (séries de nos listes, mises à jour chaque nuit), sinon demande
+  // déposée dans le Worker, que Home Assistant traite dans la minute.
+  async function loadIptvEpisodes(seriesId) {
+    const token = ++episodesReqRef.current;
+    const alive = () => token === episodesReqRef.current;
     setTvEpisodes({ seriesId, status: "loading" });
+    const ready = (seasons) => {
+      if (!seasons?.length) throw new Error("aucun épisode dans le catalogue");
+      if (alive()) setTvEpisodes({ seriesId, status: "ready", seasons, season: seasons[0].num });
+    };
     try {
-      const base = iptvPlayer.server.trim().replace(/\/+$/, "");
-      const q = new URLSearchParams({ username: iptvPlayer.username.trim(), password: iptvPlayer.password.trim(), action: "get_series_info", series_id: String(seriesId) });
-      const data = await tvHttpGetJson(`${base}/player_api.php?${q.toString()}`);
-      const raw = data?.episodes || {};
-      const all = (Array.isArray(raw) ? raw : Object.values(raw)).flat().filter((e) => e && e.id);
-      const bySeason = new Map();
-      for (const e of all) {
-        const n = Number(e.season) || 1;
-        if (!bySeason.has(n)) bySeason.set(n, []);
-        bySeason.get(n).push(e);
+      if (hasTvBridge()) {
+        // Priorité au direct (APK TV v2) ; en cas d'échec, repli sur Home Assistant ci-dessous.
+        try {
+          const base = iptvPlayer.server.trim().replace(/\/+$/, "");
+          const q = new URLSearchParams({ username: iptvPlayer.username.trim(), password: iptvPlayer.password.trim(), action: "get_series_info", series_id: String(seriesId) });
+          const seasons = slimXtreamEpisodes(await tvHttpGetJson(`${base}/player_api.php?${q.toString()}`));
+          if (seasons.length) { ready(seasons); return; }
+        } catch {}
+        if (!alive()) return;
       }
-      const seasons = [...bySeason.entries()].sort((a, b) => a[0] - b[0])
-        .map(([num, eps]) => ({ num, episodes: eps.sort((a, b) => (Number(a.episode_num) || 0) - (Number(b.episode_num) || 0)) }));
-      if (!seasons.length) throw new Error("aucun épisode dans le catalogue");
-      setTvEpisodes({ seriesId, status: "ready", seasons, season: seasons[0].num });
+      const ask = () => sharedFetch(`/iptv-episodes?series_id=${encodeURIComponent(seriesId)}`);
+      let res = await ask();
+      if (res.status === "ready") {
+        ready(res.seasons);
+        // Épisodes de plus d'une semaine : affichés tout de suite, et rafraîchis en arrière-plan.
+        if (!res.pending && Date.now() - (res.at || 0) > 7 * 24 * 3600 * 1000) {
+          sharedFetch("/iptv-episodes-request", { method: "POST", body: { series_id: String(seriesId) } }).catch(() => {});
+        }
+        return;
+      }
+      await sharedFetch("/iptv-episodes-request", { method: "POST", body: { series_id: String(seriesId) } });
+      if (alive()) setTvEpisodes({ seriesId, status: "pending" });
+      const until = Date.now() + 4 * 60 * 1000;
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 8000));
+        if (!alive()) return;
+        res = await ask();
+        if (res.status === "ready") { ready(res.seasons); return; }
+        if (res.status === "error" && !res.pending) throw new Error(res.error || "série introuvable chez le fournisseur");
+      }
+      throw new Error("Home Assistant n'a pas répondu (éteint ou automatisation inactive ?)");
     } catch (e) {
-      setTvEpisodes({ seriesId, status: "error", error: String(e?.message || e) });
+      if (alive()) setTvEpisodes({ seriesId, status: "error", error: String(e?.message || e) });
     }
   }
 
@@ -2226,6 +2459,7 @@ Contraintes :
     if (!mt || !id) return;
     if (IS_TV_APP) tvReturnFocusRef.current = document.activeElement;
     setTvEpisodes(null);
+    episodesReqRef.current++;
     setDetailItem({ id, media_type: mt });
     setDetailData(null);
     setDetailLoading(true);
@@ -3652,22 +3886,69 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               })}
             </div>
 
+            {!IN_TV_APK && (
+              <>
+                <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>MODE TV (TEST)</label>
+                <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
+                  Affiche l'interface de l'appli TV sur cet appareil. Clavier : flèches = croix de la télécommande, Entrée = OK, Échap = Retour. Rendu le plus fidèle : fenêtre d'environ 960 × 540 (ou zoom du navigateur à 200 %).
+                </p>
+                <button onClick={() => { try { localStorage.setItem("ce-soir:tv-mode", TV_SIMULATED ? "0" : "1"); } catch {} window.location.reload(); }}
+                  className="w-full text-center text-sm py-2.5 rounded-lg mb-4"
+                  style={{ background: TV_SIMULATED ? C.amber : C.bg, color: TV_SIMULATED ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
+                  {TV_SIMULATED ? "Mode TV activé · désactiver" : "Activer le mode TV"}
+                </button>
+              </>
+            )}
+
+            {IS_TV_APP && (
+              <>
+                <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>TÉLÉCOMMANDE</label>
+                <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
+                  Mode test : affiche le nom de chaque touche spéciale pressée (lecture, couleurs, chaînes, chiffres, menu…), pour choisir ensuite l'action de chacune. Nécessite l'appli TV v2.
+                </p>
+                <button onClick={() => setTvKeyTest((v) => !v)} className="w-full text-center text-sm py-2.5 rounded-lg mb-4"
+                  style={{ background: tvKeyTest ? C.amber : C.bg, color: tvKeyTest ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
+                  {tvKeyTest ? "Test des touches : activé" : "Tester les touches"}
+                </button>
+              </>
+            )}
+
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>LECTURE IPTV (VLC)</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
-              Pour lancer un film IPTV directement dans VLC. Identifiants gardés uniquement sur cet appareil. Pense à désactiver l'historique de lecture dans VLC.
+              Pour lancer films et épisodes IPTV directement dans VLC. Identifiants gardés uniquement sur cet appareil.
             </p>
             {[["server", "Serveur (http://adresse:port)", "text"], ["username", "Identifiant", "text"], ["password", "Mot de passe", "password"]].map(([key, label, type]) => (
-              <input key={key} type={type} value={iptvPlayer[key]} placeholder={label} autoComplete="off" autoCapitalize="off" spellCheck={false}
-                onChange={(e) => {
-                  const next = { ...iptvPlayer, [key]: e.target.value };
-                  setIptvPlayer(next);
-                  storageSet("iptv-player", JSON.stringify(next));
-                }}
-                className="w-full rounded-lg px-3 py-2 text-sm mb-2" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }} />
+              <div key={key} className="relative mb-2">
+                <input type={type === "password" && !showIptvPassword ? "password" : "text"} value={iptvPlayer[key]} placeholder={label} autoComplete="off" autoCapitalize="off" spellCheck={false}
+                  onChange={(e) => {
+                    const next = { ...iptvPlayer, [key]: e.target.value };
+                    setIptvPlayer(next);
+                    storageSet("iptv-player", JSON.stringify(next));
+                  }}
+                  className={`w-full rounded-lg px-3 py-2 text-sm ${type === "password" ? "pr-11" : ""}`} style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }} />
+                {type === "password" && (
+                  <button type="button" onClick={() => setShowIptvPassword((v) => !v)} aria-label={showIptvPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 p-2 rounded-md">
+                    <Icon name={showIptvPassword ? "eyeOff" : "eye"} size={16} color={C.inkMuted} />
+                  </button>
+                )}
+              </div>
             ))}
-            <p className="text-[11px] mb-4" style={{ color: iptvPlayer.username && iptvPlayer.password ? C.teal : C.inkMuted }}>
-              {iptvPlayer.username && iptvPlayer.password ? "✓ Lecture directe activée pour les films" : "Non configuré : le bouton ouvre Smarters Pro"}
+            <p className="text-[11px] mb-3" style={{ color: iptvPlayer.username && iptvPlayer.password ? C.teal : C.inkMuted }}>
+              {iptvPlayer.username && iptvPlayer.password ? "✓ Lecture directe activée (films et séries)" : "Non configuré : le bouton ouvre Smarters Pro"}
             </p>
+            <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
+              Version lancée quand il y en a plusieurs. Sous-titres et reprise de lecture : réglages de VLC (langue des sous-titres préférée : français ; reprendre la lecture).
+            </p>
+            <div className="flex gap-2 mb-4">
+              {[["vo", "VO pour les titres étrangers"], ["vf", "Toujours VF"]].map(([v, l]) => (
+                <button key={v} onClick={() => { const next = { ...iptvPlayer, versionPref: v }; setIptvPlayer(next); storageSet("iptv-player", JSON.stringify(next)); }}
+                  className="flex-1 text-center text-sm py-2.5 rounded-lg"
+                  style={{ background: (iptvPlayer.versionPref || "vo") === v ? C.amber : C.bg, color: (iptvPlayer.versionPref || "vo") === v ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
+                  {l}
+                </button>
+              ))}
+            </div>
 
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>BANDES-ANNONCES</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
@@ -3998,17 +4279,20 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       // construite ici, sur l'appareil). Séries (une adresse par épisode) ou identifiants non
                       // saisis : ouverture de Smarters Pro comme avant.
                       const yearNum = Number((d.release_date || d.first_air_date || "").slice(0, 4)) || null;
+                      // Réglage « VO pour les titres étrangers » (par défaut) : VO si la langue originale
+                      // n'est pas le français, sinon VF. Les sous-titres se règlent dans VLC.
+                      const preferVO = (iptvPlayer.versionPref || "vo") === "vo" && d.original_language && d.original_language !== "fr";
                       const playable = detailItem.media_type === "movie" && iptvCatalog
-                        ? findIptvMovieToPlay(iptvCatalog, [title, d.original_title], yearNum) : null;
-                      // Séries : épisodes lisibles dans VLC seulement depuis l'appli TV (pont natif).
-                      const playableSeries = detailItem.media_type === "tv" && iptvCatalog && hasTvBridge()
-                        ? findIptvSeriesToPlay(iptvCatalog, [title, d.original_name], yearNum) : null;
+                        ? findIptvMovieToPlay(iptvCatalog, [title, d.original_title], yearNum, preferVO) : null;
+                      // Séries : liste des épisodes (pont natif sur la TV, Home Assistant ailleurs), puis VLC.
+                      const playableSeries = detailItem.media_type === "tv" && iptvCatalog
+                        ? findIptvSeriesToPlay(iptvCatalog, [title, d.original_name], yearNum, preferVO) : null;
                       const playerReady = iptvPlayer.server && iptvPlayer.username && iptvPlayer.password;
                       const openIptv = () => {
-                        if (playable && playerReady) { openInVlc(iptvPlayer, "movie", playable.stream_id, "mkv"); return; }
+                        if (playable && playerReady) { playMovie(false); return; }
                         if (playableSeries && playerReady) {
                           if (tvEpisodes?.seriesId === playableSeries.series_id && tvEpisodes.status !== "error") return;
-                          loadTvEpisodes(playableSeries.series_id);
+                          loadIptvEpisodes(playableSeries.series_id);
                           return;
                         }
                         if ((playable || playableSeries) && !playerReady) {
@@ -4017,8 +4301,19 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                         }
                         setTimeout(() => { window.location.href = smartersIntent; }, playable ? 1200 : 0);
                       };
+                      const movieKey = `movie-${d.id}`;
+                      const movieProg = playable && canTrackPlayback() ? playProgress[movieKey] : null;
+                      const canResume = !!(movieProg && !movieProg.done && movieProg.pos > 60000);
+                      function playMovie(fromStart) {
+                        startPlayback({ key: movieKey, title, kind: "movie", id: playable.stream_id, ext: "mkv", fromStart, seenItem: detailPayload });
+                      }
+                      const lastEp = (() => {
+                        const seasons = tvEpisodes?.status === "ready" ? tvEpisodes.seasons : null;
+                        const last = seasons && seasons[seasons.length - 1];
+                        return last ? last.episodes[last.episodes.length - 1] : null;
+                      })();
                       const showTrailerBtn = IS_TV_APP && trailer;
-                      const epPanel = IS_TV_APP && playableSeries && tvEpisodes?.seriesId === playableSeries.series_id ? tvEpisodes : null;
+                      const epPanel = playableSeries && tvEpisodes?.seriesId === playableSeries.series_id ? tvEpisodes : null;
                       const curSeason = epPanel?.status === "ready" ? epPanel.seasons.find((x) => x.num === epPanel.season) || epPanel.seasons[0] : null;
                       if (!onPrime && !iptvMatch && !playableSeries && !showTrailerBtn) return null;
                       return (
@@ -4027,7 +4322,12 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                           {(iptvMatch || playableSeries) && (
                             <button data-tv-primary onClick={openIptv} className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#2E7D4F", color: "#fff" }}>
                               <Icon name={(playable || playableSeries) && playerReady ? "play" : "tv"} size={14} color="#fff" fill={(playable || playableSeries) && playerReady ? "#fff" : "none"} />
-                              {playable && playerReady ? "Regarder sur VLC" : playableSeries && playerReady ? "Épisodes" : (playable || playableSeries) && IS_TV_APP ? "Identifiants IPTV manquants (Réglages)" : "Ouvrir Smarters"}
+                              {playable && playerReady ? `${canResume ? `Reprendre à ${formatMinutes(movieProg.pos)}` : "Regarder sur VLC"}${iptvEntryLang(playable) ? ` · ${iptvEntryLang(playable)}` : ""}` : playableSeries && playerReady ? `Épisodes${iptvEntryLang(playableSeries) ? ` · ${iptvEntryLang(playableSeries)}` : ""}` : (playable || playableSeries) && IS_TV_APP ? "Identifiants IPTV manquants (Réglages)" : "Ouvrir Smarters"}
+                            </button>
+                          )}
+                          {canResume && playerReady && (
+                            <button onClick={() => playMovie(true)} className="rounded-full px-4 py-2.5 text-sm font-medium" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
+                              Depuis le début
                             </button>
                           )}
                           {showTrailerBtn && (
@@ -4045,10 +4345,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                         {epPanel && (
                           <div className="mb-4 rounded-xl p-3" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
                             {epPanel.status === "loading" && <p className="text-sm flex items-center gap-2" style={{ color: C.inkMuted }}><Icon name="loader" size={14} color={C.amber} /> Chargement des épisodes…</p>}
+                            {epPanel.status === "pending" && <p className="text-sm flex items-center gap-2" style={{ color: C.inkMuted }}><Icon name="loader" size={14} color={C.amber} /> Demande envoyée à Home Assistant, épisodes d'ici une minute environ…</p>}
                             {epPanel.status === "error" && (
                               <div className="flex items-center gap-3">
                                 <p className="text-sm flex-1" style={{ color: C.danger }}>Épisodes introuvables ({epPanel.error}).</p>
-                                <button onClick={() => loadTvEpisodes(playableSeries.series_id)} className="rounded-full px-3 py-1.5 text-sm" style={{ background: C.bgCard, color: C.ink }}>Réessayer</button>
+                                <button onClick={() => loadIptvEpisodes(playableSeries.series_id)} className="rounded-full px-3 py-1.5 text-sm" style={{ background: C.bgCard, color: C.ink }}>Réessayer</button>
                               </div>
                             )}
                             {curSeason && (
@@ -4064,14 +4365,26 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                                   </div>
                                 )}
                                 <div className="flex flex-col gap-1.5">
-                                  {curSeason.episodes.map((ep, i) => (
-                                    <button key={ep.id} data-tv-episode={i === 0 ? "" : undefined} onClick={() => openInVlc(iptvPlayer, "series", ep.id, ep.container_extension)}
-                                      className="w-full rounded-lg px-3 py-2 text-left text-sm flex items-center gap-3" style={{ background: C.bgCard, color: C.ink }}>
-                                      <span className="font-mono text-xs shrink-0" style={{ color: C.amber }}>É{ep.episode_num}</span>
-                                      <span className="flex-1 truncate">{(ep.title || "").replace(/^.*?S\d+\s*E\d+\s*[-–:]?\s*/i, "") || `Épisode ${ep.episode_num}`}</span>
-                                      {ep.info?.duration && <span className="font-mono text-[11px] shrink-0" style={{ color: C.inkMuted }}>{String(ep.info.duration).replace(/^00:/, "")}</span>}
-                                    </button>
-                                  ))}
+                                  {(() => {
+                                    // TV : la télécommande arrive sur le premier épisode pas encore vu.
+                                    const firstTodo = Math.max(0, curSeason.episodes.findIndex((ep) => !playProgress[`ep-${ep.id}`]?.done));
+                                    return curSeason.episodes.map((ep, i) => {
+                                      const prog = playProgress[`ep-${ep.id}`];
+                                      const done = !!prog?.done;
+                                      const resumeAt = prog && !done && prog.pos > 60000 ? prog.pos : 0;
+                                      return (
+                                        <button key={ep.id} data-tv-episode={i === firstTodo ? "" : undefined}
+                                          onClick={() => startPlayback({ key: `ep-${ep.id}`, title: `${title} · S${curSeason.num}E${ep.n}`, kind: "series", id: ep.id, ext: ep.ext, seenItem: detailPayload, isLastEpisode: lastEp && lastEp.id === ep.id })}
+                                          className="w-full rounded-lg px-3 py-2 text-left text-sm flex items-center gap-3" style={{ background: C.bgCard, color: done ? C.inkMuted : C.ink }}>
+                                          <span className="font-mono text-xs shrink-0" style={{ color: C.amber }}>É{ep.n}</span>
+                                          <span className="flex-1 truncate">{(ep.t || "").replace(/^.*?S\d+\s*E\d+\s*[-–:]?\s*/i, "") || `Épisode ${ep.n}`}</span>
+                                          {resumeAt > 0 && <span className="font-mono text-[11px] shrink-0" style={{ color: C.amber }}>▶ {formatMinutes(resumeAt)}</span>}
+                                          {done && <span className="text-xs shrink-0" style={{ color: C.teal }}>✓ vu</span>}
+                                          {!done && !resumeAt && ep.d && <span className="font-mono text-[11px] shrink-0" style={{ color: C.inkMuted }}>{String(ep.d).replace(/^00:/, "")}</span>}
+                                        </button>
+                                      );
+                                    });
+                                  })()}
                                 </div>
                               </>
                             )}
