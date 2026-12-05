@@ -50,18 +50,54 @@ def http(url, data=None, headers=None, method=None, timeout=300):
         return res.read()
 
 
+# Signatures (User-Agent) essayées dans l'ordre : certains serveurs refusent l'une ou l'autre.
+# La première qui fonctionne est retenue pour le reste de l'exécution.
+USER_AGENTS = [
+    "IPTVSmarters",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    "okhttp/4.9.3",
+]
+_working_ua = None
+
+
 def fetch_xtream(base, username, password, action):
+    global _working_ua
     query = urllib.parse.urlencode({"username": username, "password": password, "action": action})
-    raw = http(f"{base}/player_api.php?{query}", headers={"User-Agent": "IPTVSmarters"})
-    data = json.loads(raw)
-    if not isinstance(data, list):
-        raise RuntimeError(f"réponse inattendue pour {action} (identifiants ou adresse du serveur à vérifier)")
-    return data
+    url = f"{base}/player_api.php?{query}"
+    errors = []
+    for ua in ([_working_ua] if _working_ua else USER_AGENTS):
+        try:
+            raw = http(url, headers={"User-Agent": ua, "Accept": "*/*"})
+        except urllib.error.HTTPError as err:
+            snippet = ""
+            try:
+                snippet = err.read()[:150].decode("utf-8", "replace").replace("\n", " ")
+            except Exception:
+                pass
+            errors.append(f"HTTP {err.code} avec « {ua[:20]} »{f' ({snippet})' if snippet else ''}")
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            errors.append(f"réponse non JSON avec « {ua[:20]} » : {raw[:120]!r}")
+            continue
+        if not isinstance(data, list):
+            auth = data.get("user_info", {}).get("auth") if isinstance(data, dict) else None
+            errors.append(f"réponse inattendue avec « {ua[:20]} » (auth={auth}) : identifiants refusés ?")
+            continue
+        if _working_ua != ua:
+            log(f"Serveur IPTV joint avec la signature « {ua[:20]} ».")
+        _working_ua = ua
+        return data
+    raise RuntimeError(f"{action} impossible — " + " | ".join(errors))
 
 
 def main():
-    with open(CONFIG_FILE, encoding="utf-8") as f:
+    with open(CONFIG_FILE, encoding="utf-8-sig") as f:  # -sig : tolère un fichier enregistré avec BOM (Windows)
         cfg = json.load(f)
+    placeholders = [k for k, v in cfg.items() if isinstance(v, str) and v.isupper() and "_" in v]
+    if placeholders:
+        raise RuntimeError(f"iptv_sync.config.json contient encore des valeurs d'exemple : {', '.join(placeholders)}")
     base = cfg["server"].rstrip("/")
     gh_headers = {
         "Authorization": f"Bearer {cfg['github_token']}",
