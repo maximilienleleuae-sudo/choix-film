@@ -25,3 +25,18 @@ shell_command:
 #   actions:
 #     - action: shell_command.iptv_episodes
 #   mode: single
+#
+# --- Plus tard : quand l'app affiche « épisodes : N/N séries » (tout récupéré, environ 1 mois) ---
+# Remplacer l'automatisation ci-dessus par celle-ci : toutes les 5 min, de 17 h à 1 h seulement.
+# - id: quoi_regarder_iptv_episodes
+#   alias: "Quoi regarder : épisodes demandés depuis l'app"
+#   triggers:
+#     - trigger: time_pattern
+#       minutes: "/5"
+#   conditions:
+#     - condition: time
+#       after: "17:00:00"
+#       before: "01:00:00"
+#   actions:
+#     - action: shell_command.iptv_episodes
+#   mode: single

@@ -193,6 +193,7 @@ def slim_episodes(info):
 def update_episodes(cfg, series_ids, label):
     base = cfg["server"].rstrip("/")
     ok = ko = 0
+    done = set()
     for sid in series_ids:
         try:
             seasons = slim_episodes(fetch_xtream_obj(base, cfg["username"], cfg["password"],
@@ -201,6 +202,7 @@ def update_episodes(cfg, series_ids, label):
                 raise RuntimeError("aucun épisode")
             worker(cfg, "/shared/iptv-episodes-store", {"series_id": sid, "seasons": seasons})
             ok += 1
+            done.add(str(sid))
         except Exception as err:
             ko += 1
             try:
@@ -209,6 +211,7 @@ def update_episodes(cfg, series_ids, label):
                 pass
         time.sleep(1)  # ménage le serveur IPTV
     log(f"Épisodes ({label}) : {ok} série(s) à jour{f', {ko} en échec' if ko else ''}.")
+    return done
 
 
 def run_queue(cfg):
@@ -248,8 +251,12 @@ def refresh_list_series(cfg, shows):
     oldest = sorted((at, i) for i, at in stored.items() if i not in chosen)
     room = max(0, MAX_NIGHTLY_SERIES - len(ids))
     ids += [i for _, i in oldest[:room]]
-    done = len([i for i in usable if i in stored])
-    update_episodes(cfg, ids, f"{in_lists} de nos listes + lot du catalogue ; {done}/{len(usable)} séries déjà en mémoire")
+    before = len([i for i in usable if i in stored])
+    fetched = update_episodes(cfg, ids, f"{in_lists} de nos listes + lot du catalogue ; {before}/{len(usable)} séries déjà en mémoire")
+    covered = len(set(i for i in usable if i in stored) | (fetched & set(usable)))
+    # Affiché dans l'app (Réglages → Mises à jour automatiques) : quand tout est couvert, on peut
+    # espacer l'automatisation « demandes de l'app » dans Home Assistant.
+    return f"épisodes : {covered}/{len(usable)} séries"
 
 
 def diagnose(cfg):
@@ -342,19 +349,19 @@ def main():
              headers={**gh_headers, "Content-Type": "application/json"}, method="PUT")
         log(f"Catalogue publié sur GitHub ({summary}).")
 
-    # 3. Signal « tout va bien » pour l'alerte de l'app
+    # 3. Épisodes des séries (bonus : un échec ici n'empêche pas le signal)
+    try:
+        summary += " · " + refresh_list_series(cfg, shows)
+    except Exception as err:
+        log(f"Épisodes non mis à jour ({err}).")
+
+    # 4. Signal « tout va bien » pour l'alerte de l'app
     http(f"{WORKER_URL}/shared/sync-status",
          data=json.dumps({"source": "iptv", "summary": summary}).encode("utf-8"),
          # User-Agent explicite : Cloudflare refuse (403) la signature par défaut « Python-urllib ».
          headers={"Content-Type": "application/json", "X-Sync-Token": cfg["sync_token"], "User-Agent": "quoi-regarder-iptv-sync"},
          method="POST", timeout=30)
     log("Signal de réussite envoyé à l'app.")
-
-    # 4. Épisodes des séries de nos listes (bonus : un échec ici n'empêche rien d'autre)
-    try:
-        refresh_list_series(cfg, shows)
-    except Exception as err:
-        log(f"Épisodes non mis à jour ({err}).")
 
 
 if __name__ == "__main__":

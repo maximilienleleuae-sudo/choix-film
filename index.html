@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-18";
+const APP_VERSION = "2026.12.05-19";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -453,7 +453,9 @@ function iptvStreamUrl(iptvPlayer, kind, id, ext) {
   return `${base}/${kind}/${encodeURIComponent(iptvPlayer.username.trim())}/${encodeURIComponent(iptvPlayer.password.trim())}/${id}.${ext || "mkv"}`;
 }
 function openInVlc(iptvPlayer, kind, id, ext) {
-  const url = iptvStreamUrl(iptvPlayer, kind, id, ext);
+  openUrlInVlc(iptvStreamUrl(iptvPlayer, kind, id, ext));
+}
+function openUrlInVlc(url) {
   const scheme = url.startsWith("https://") ? "https" : "http";
   window.location.href = `intent://${url.replace(/^https?:\/\//, "")}#Intent;scheme=${scheme};package=org.videolan.vlc;type=video/*;`
     + `S.browser_fallback_url=${encodeURIComponent("https://play.google.com/store/apps/details?id=org.videolan.vlc")};end`;
@@ -3937,6 +3939,29 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             <p className="text-[11px] mb-3" style={{ color: iptvPlayer.username && iptvPlayer.password ? C.teal : C.inkMuted }}>
               {iptvPlayer.username && iptvPlayer.password ? "✓ Lecture directe activée (films et séries)" : "Non configuré : le bouton ouvre Smarters Pro"}
             </p>
+            {(() => {
+              // Diagnostic : VLC sait-il lire une vidéo ? (1) vidéo publique, (2) un film du catalogue IPTV.
+              const testMovie = (iptvCatalog?.movies || []).find((m) => /^\s*\|FR\|/.test(m.name || "") && m.stream_id);
+              const ready = iptvPlayer.server && iptvPlayer.username && iptvPlayer.password;
+              return (
+                <div className="mb-3">
+                  <p className="text-xs mb-2" style={{ color: C.inkMuted }}>Tester VLC sur cet appareil :</p>
+                  <div className="flex gap-2">
+                    <button onClick={() => openUrlInVlc("https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4")}
+                      className="flex-1 text-center text-sm py-2.5 rounded-lg" style={{ background: C.bg, color: C.ink, border: `1px solid ${C.border}` }}>
+                      Vidéo de test (Internet)
+                    </button>
+                    <button disabled={!ready || !testMovie} onClick={() => { showToast(testMovie.name); openInVlc(iptvPlayer, "movie", testMovie.stream_id, "mkv"); }}
+                      className="flex-1 text-center text-sm py-2.5 rounded-lg" style={{ background: C.bg, color: ready && testMovie ? C.ink : C.inkMuted, border: `1px solid ${C.border}` }}>
+                      Film IPTV de test
+                    </button>
+                  </div>
+                  <p className="text-[11px] mt-1.5" style={{ color: C.inkMuted }}>
+                    Vidéo de test qui échoue : VLC lui-même. Seul le film IPTV échoue : serveur IPTV (identifiants, autre lecture en cours, format).
+                  </p>
+                </div>
+              );
+            })()}
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
               Version lancée quand il y en a plusieurs. Sous-titres et reprise de lecture : réglages de VLC (langue des sous-titres préférée : français ; reprendre la lecture).
             </p>
