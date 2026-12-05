@@ -2400,32 +2400,55 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
     if (Math.abs(dx) > 110 && current) { if (dx > 0) addFavorite(current); else markSeen(current); } else { setDragX(0); }
   }
 
-  // Volet de détail : "tirer pour fermer". Quand la fiche est déjà tout en haut et qu'on continue de
-  // tirer vers le bas (doigt) ou de faire défiler vers le haut (molette / pavé tactile), la fiche
-  // suit le geste puis se ferme au-delà d'un seuil ; sinon elle revient en place.
+  // Volet de détail : "tirer pour fermer", rendu plus sensible :
+  // - au doigt, le geste démarre dès que la fiche atteint le haut, même si on a commencé à faire
+  //   défiler plus bas dans le même geste ; fermeture au-delà de 70 px, ou sur un petit coup sec
+  //   vers le bas (geste rapide), sinon la fiche revient en place ;
+  // - à la molette / au pavé tactile, la fiche suit le geste et se ferme dès 120 de défilement vers
+  //   le haut. Seul un NOUVEAU geste fait à partir du haut compte : l'élan d'un défilement rapide
+  //   qui arrive en haut de la fiche ne la ferme pas par accident.
   function onDetailTouchStart(e) {
-    detailTouchRef.current = e.currentTarget.scrollTop <= 0 ? { y: e.touches[0].clientY } : null;
+    detailTouchRef.current = { y: e.touches[0].clientY, startY: null, t: 0, lastDy: 0 };
   }
   function onDetailTouchMove(e) {
     const s = detailTouchRef.current;
     if (!s) return;
-    const dy = e.touches[0].clientY - s.y;
-    if (dy > 0 && e.currentTarget.scrollTop <= 0) setDetailDragY(dy);
-    else { detailTouchRef.current = null; setDetailDragY(0); } // le geste remonte : c'est un scroll normal
+    const y = e.touches[0].clientY;
+    if (e.currentTarget.scrollTop > 0) { s.startY = null; s.y = y; if (s.lastDy) { s.lastDy = 0; setDetailDragY(0); } return; }
+    if (s.startY === null) {
+      if (y > s.y) { s.startY = s.y; s.t = Date.now(); } // la fiche est en haut et le doigt descend : on part d'ici
+      else { s.y = y; return; }
+    }
+    const dy = y - s.startY;
+    if (dy > 0) { s.lastDy = dy; setDetailDragY(dy); }
+    else { s.startY = null; s.y = y; s.lastDy = 0; setDetailDragY(0); } // le geste remonte : défilement normal
   }
   function onDetailTouchEnd() {
     const s = detailTouchRef.current;
     detailTouchRef.current = null;
-    if (s && detailDragY > 110) setDetailItem(null);
+    if (s && s.startY !== null) {
+      const dt = Math.max(1, Date.now() - s.t);
+      const flick = s.lastDy > 25 && dt < 250 && s.lastDy / dt > 0.35;
+      if (s.lastDy > 70 || flick) { setDetailDragY(0); setDetailItem(null); return; }
+    }
     setDetailDragY(0);
   }
   function onDetailWheel(e) {
     const w = detailWheelRef.current, now = Date.now();
-    if (e.currentTarget.scrollTop > 0 || e.deltaY >= 0) { w.acc = 0; return; }
-    if (now - w.t > 400) w.acc = 0; // l'insistance doit être continue
+    const gap = now - (w.t || 0);
     w.t = now;
+    if (e.currentTarget.scrollTop > 0 || e.deltaY >= 0) {
+      w.acc = 0; w.armed = false;
+      if (w.shown) { w.shown = false; setDetailDragY(0); }
+      return;
+    }
+    if (!w.armed) { if (gap < 200) return; w.armed = true; w.acc = 0; } // élan d'un défilement : ignoré
     w.acc += -e.deltaY;
-    if (w.acc > 250) { w.acc = 0; setDetailItem(null); }
+    clearTimeout(w.timer);
+    if (w.acc > 120) { w.acc = 0; w.armed = false; w.shown = false; setDetailDragY(0); setDetailItem(null); return; }
+    w.shown = true;
+    setDetailDragY(w.acc * 0.6);
+    w.timer = setTimeout(() => { w.acc = 0; w.shown = false; setDetailDragY(0); }, 250);
   }
 
   function toggleGenre(name) {
