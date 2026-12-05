@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-21";
+const APP_VERSION = "2026.12.05-22";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -456,6 +456,8 @@ function openInVlc(iptvPlayer, kind, id, ext) {
   openUrlInVlc(iptvStreamUrl(iptvPlayer, kind, id, ext));
 }
 function openUrlInVlc(url) {
+  // APK TV v2 : lancement direct du lecteur de VLC (le lien intent:// générique échoue sur la TV).
+  if (canTrackPlayback()) { window.QuoiRegarderTV.playInVlc("test", url, "", "0"); return; }
   const scheme = url.startsWith("https://") ? "https" : "http";
   window.location.href = `intent://${url.replace(/^https?:\/\//, "")}#Intent;scheme=${scheme};package=org.videolan.vlc;type=video/*;`
     + `S.browser_fallback_url=${encodeURIComponent("https://play.google.com/store/apps/details?id=org.videolan.vlc")};end`;
