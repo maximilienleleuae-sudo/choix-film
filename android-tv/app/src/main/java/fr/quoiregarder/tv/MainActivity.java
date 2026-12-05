@@ -2,6 +2,7 @@ package fr.quoiregarder.tv;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.SearchManager;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -158,6 +159,16 @@ public class MainActivity extends Activity {
             playInVlcMode(id, url, title, positionMs, "player");
         }
 
+        /**
+         * Prime Video : fiche du titre si on a son lien (JustWatch), sinon recherche du titre, sinon
+         * simple ouverture de l'appli — sans jamais passer par le Play Store ni le navigateur.
+         */
+        @JavascriptInterface
+        public void openPrime(final String url, final String title) {
+            if (!"choix-film.pages.dev".equals(currentHost)) return;
+            runOnUiThread(() -> launchPrime(url, title));
+        }
+
         /** mode : "player" (lecteur VLC direct), "start" (VLC choisit), "notype" (sans type MIME). */
         @JavascriptInterface
         public void playInVlcMode(final String id, final String url, final String title, final String positionMs, final String mode) {
@@ -192,6 +203,44 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> web.evaluateJavascript(js, null));
             }).start();
         }
+    }
+
+    // Appli Prime Video : version TV, puis version téléphone.
+    private static final String[] PRIME_PACKAGES = { "com.amazon.amazonvideo.livingroom", "com.amazon.avod.thirdpartyclient" };
+
+    private boolean tryStart(Intent i) {
+        try {
+            startActivity(i);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void launchPrime(String url, String title) {
+        for (String pkg : PRIME_PACKAGES) {
+            if (url != null && url.startsWith("https://")) {
+                Intent v = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                v.setPackage(pkg);
+                if (tryStart(v)) return;
+            }
+            if (title != null && !title.isEmpty()) {
+                Intent s = new Intent(Intent.ACTION_SEARCH);
+                s.setPackage(pkg);
+                s.putExtra(SearchManager.QUERY, title);
+                if (tryStart(s)) {
+                    Toast.makeText(this, "Prime Video : recherche « " + title + " »", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+            Intent l = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+            if (l == null) l = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (l != null && tryStart(l)) {
+                if (title != null && !title.isEmpty()) Toast.makeText(this, "Cherche « " + title + " » dans Prime Video", Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        Toast.makeText(this, "Prime Video n'est pas installé", Toast.LENGTH_LONG).show();
     }
 
     private void launchVlc(String id, String url, String title, String positionMs, String mode) {

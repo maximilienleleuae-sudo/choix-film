@@ -13,6 +13,8 @@
         <package android:name="org.videolan.vlc" />
         <package android:name="com.smarters.smarterspro" />
         <package android:name="com.nst.iptvsmarterstvbox" />
+        <package android:name="com.amazon.amazonvideo.livingroom" />
+        <package android:name="com.amazon.avod.thirdpartyclient" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" />

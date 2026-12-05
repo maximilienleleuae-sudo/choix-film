@@ -523,6 +523,42 @@ export default {
 
     // Proxy TMDB : /tmdb/<n'importe quel chemin TMDB> -> https://api.themoviedb.org/3/<chemin>
     // La clé TMDB (env.TMDB_API_KEY) est injectée ici, jamais exposée au navigateur.
+    // Lien direct vers la fiche Prime Video d'un titre (pour l'ouvrir dans l'appli Prime de la TV).
+    // TMDB ne donne pas l'identifiant Prime : on le demande à JustWatch (interface GraphQL non
+    // officielle, rapprochement exact par l'identifiant TMDB). Résultat gardé 7 jours en KV.
+    if (url.pathname === "/prime-link") {
+      const tmdbId = String(url.searchParams.get("tmdb_id") || "").replace(/\D/g, "");
+      const type = url.searchParams.get("type") === "tv" ? "tv" : "movie";
+      const title = String(url.searchParams.get("title") || "").slice(0, 150);
+      if (!tmdbId || !title) return new Response(JSON.stringify({ url: null }), { headers: jsonHeaders });
+      const cacheKey = `prime-link:${type}-${tmdbId}`;
+      const cached = await env.CE_SOIR_KV.get(cacheKey, "json");
+      if (cached) return new Response(JSON.stringify(cached), { headers: jsonHeaders });
+      let result = { url: null };
+      try {
+        const query = `query S($f: TitleFilter!, $country: Country!, $language: Language!, $first: Int!, $of: OfferFilter!) {
+          popularTitles(country: $country, filter: $f, first: $first, sortBy: POPULAR, sortRandomSeed: 0) {
+            edges { node { objectType content(country: $country, language: $language) { externalIds { tmdbId } }
+              offers(country: $country, platform: WEB, filter: $of) { standardWebURL package { technicalName } } } }
+          } }`;
+        const res = await fetch("https://apis.justwatch.com/graphql", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (compatible; quoi-regarder)" },
+          body: JSON.stringify({ query, variables: { f: { searchQuery: title }, country: "FR", language: "fr", first: 8, of: { bestOnly: false } } }),
+        });
+        const data = await res.json();
+        const wantedType = type === "tv" ? "SHOW" : "MOVIE";
+        const node = (data?.data?.popularTitles?.edges || []).map((e) => e.node)
+          .find((n) => n.objectType === wantedType && String(n.content?.externalIds?.tmdbId || "") === tmdbId);
+        const offer = (node?.offers || []).find((o) => /primevideo\.com|amazon\.(fr|com)/i.test(o.standardWebURL || "")
+          && /amazon|prime/i.test(o.package?.technicalName || ""));
+        if (offer) result = { url: offer.standardWebURL };
+      } catch {}
+      // Même un « pas trouvé » est gardé (1 jour) pour ne pas réinterroger JustWatch à chaque fiche.
+      ctx.waitUntil(env.CE_SOIR_KV.put(cacheKey, JSON.stringify(result), { expirationTtl: result.url ? 7 * 24 * 3600 : 24 * 3600 }));
+      return new Response(JSON.stringify(result), { headers: jsonHeaders });
+    }
+
     if (url.pathname.startsWith("/tmdb/")) {
       if (request.method !== "GET") {
         return new Response("Méthode non autorisée", { status: 405 });
