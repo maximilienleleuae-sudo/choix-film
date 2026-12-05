@@ -211,6 +211,25 @@ function findIptvMatch(catalog, title, mediaType) {
   return list.find((it) => normalizeForIptvMatch(it.name) === norm) || null;
 }
 
+// Lecture IPTV : parmi les entrées du catalogue portant exactement ce titre (français ou original),
+// on préfère une version française puis VO, et l'année la plus proche. Renvoie l'entrée (stream_id).
+const IPTV_PLAY_LANG_ORDER = ["FR", "FR-4K", "FR-4K DV", "QC", "VO", "EN"];
+function findIptvMovieToPlay(catalog, titles, year) {
+  const list = catalog?.movies;
+  if (!Array.isArray(list)) return null;
+  const wanted = new Set(titles.filter(Boolean).map(normalizeForIptvMatch).filter(Boolean));
+  if (!wanted.size) return null;
+  const candidates = list.filter((it) => wanted.has(normalizeForIptvMatch(it.name)));
+  const rank = (it) => {
+    const lang = ((it.name || "").match(/^\s*\|([^|]*)\|/) || [])[1]?.trim() || "";
+    const li = IPTV_PLAY_LANG_ORDER.indexOf(lang);
+    const y = Number(((it.name || "").match(/\((\d{4})\)/) || [])[1]) || null;
+    const yearGap = year && y ? Math.abs(y - year) : 0;
+    return (yearGap > 1 ? 1000 : 0) + (li === -1 ? 100 : li * 10) + yearGap;
+  };
+  return candidates.sort((a, b) => rank(a) - rank(b))[0] || null;
+}
+
 // Filtre "Dispo IPTV" (cumulable avec les autres) : index titre normalise -> annees, construit une
 // seule fois par catalogue (plusieurs dizaines de milliers d'entrees, impossible a reparcourir pour
 // chaque resultat). Seules les versions exploitables au foyer comptent (langues ci-dessous) : un
@@ -342,7 +361,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-6";
+const APP_VERSION = "2026.12.05-7";
 
 function titleOf(item) { return item.title || item.name || "Sans titre"; }
 function genreIdsOf(item) {
@@ -448,6 +467,9 @@ function CeSoir() {
   // Contenu adulte TMDB (include_adult) : off par défaut (comportement natif de l'API), activable
   // uniquement depuis Réglages — jamais un simple filtre de la barre pour éviter un clic accidentel.
   const [includeAdult, setIncludeAdult] = useState(false);
+  // Identifiants IPTV pour la lecture dans VLC : saisis dans Réglages, gardés sur CET appareil
+  // seulement (localStorage), jamais envoyés au Worker ni publiés.
+  const [iptvPlayer, setIptvPlayer] = useState({ server: "http://1.fr2fr.top:8080", username: "", password: "" });
   // Langue des bandes-annonces (Réglages) : "vf" (défaut, comportement historique) ou "vost".
   const [trailerLang, setTrailerLang] = useState("vf");
   const [detailTrailer, setDetailTrailer] = useState(null);
@@ -622,6 +644,10 @@ function CeSoir() {
       if (seen?.value) { try { setSeenItems(JSON.parse(seen.value)); } catch {} }
       const favs = await storageGet("favorites");
       if (favs?.value) { try { setFavorites(JSON.parse(favs.value)); } catch {} }
+      try {
+        const ip = await storageGet("iptv-player");
+        if (ip?.value) setIptvPlayer((prev) => ({ ...prev, ...JSON.parse(ip.value) }));
+      } catch {}
       const adult = await storageGet("include-adult");
       if (adult?.value === "1") setIncludeAdult(true);
       const tl = await storageGet("trailer-lang");
@@ -3501,6 +3527,23 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               })}
             </div>
 
+            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>LECTURE IPTV (VLC)</label>
+            <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
+              Pour lancer un film IPTV directement dans VLC. Identifiants gardés uniquement sur cet appareil. Pense à désactiver l'historique de lecture dans VLC.
+            </p>
+            {[["server", "Serveur (http://adresse:port)", "text"], ["username", "Identifiant", "text"], ["password", "Mot de passe", "password"]].map(([key, label, type]) => (
+              <input key={key} type={type} value={iptvPlayer[key]} placeholder={label} autoComplete="off" autoCapitalize="off" spellCheck={false}
+                onChange={(e) => {
+                  const next = { ...iptvPlayer, [key]: e.target.value };
+                  setIptvPlayer(next);
+                  storageSet("iptv-player", JSON.stringify(next));
+                }}
+                className="w-full rounded-lg px-3 py-2 text-sm mb-2" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }} />
+            ))}
+            <p className="text-[11px] mb-4" style={{ color: iptvPlayer.username && iptvPlayer.password ? C.teal : C.inkMuted }}>
+              {iptvPlayer.username && iptvPlayer.password ? "✓ Lecture directe activée pour les films" : "Non configuré : le bouton ouvre Smarters Pro"}
+            </p>
+
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>BANDES-ANNONCES</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
               VOST : bande-annonce sous-titrée si elle existe, sinon version originale avec sous-titres français YouTube (quand la vidéo en a), sinon VF.
@@ -3810,16 +3853,32 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       // affiche sa page Play Store, dont le bouton « Ouvrir » la lance en un appui.
                       const smartersIntent = "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.smarters.smarterspro;"
                         + "S.browser_fallback_url=" + encodeURIComponent("https://play.google.com/store/apps/details?id=com.smarters.smarterspro") + ";end";
-                      const openIptv = async () => {
-                        try { await navigator.clipboard.writeText(title); showToast(`« ${title} » copié · colle-le dans la recherche de Smarters`); } catch {}
-                        setTimeout(() => { window.location.href = smartersIntent; }, 500);
+                      // Films : lecture directe dans VLC (adresse Xtream /movie/identifiant/mot-de-passe/ID.mkv,
+                      // construite ici, sur l'appareil). Séries (une adresse par épisode) ou identifiants non
+                      // saisis : ouverture de Smarters Pro comme avant.
+                      const yearNum = Number((d.release_date || d.first_air_date || "").slice(0, 4)) || null;
+                      const playable = detailItem.media_type === "movie" && iptvCatalog
+                        ? findIptvMovieToPlay(iptvCatalog, [title, d.original_title], yearNum) : null;
+                      const playerReady = iptvPlayer.server && iptvPlayer.username && iptvPlayer.password;
+                      const openIptv = () => {
+                        if (playable && playerReady) {
+                          const base = iptvPlayer.server.trim().replace(/\/+$/, "");
+                          const host = base.replace(/^https?:\/\//, "");
+                          const path = `/movie/${encodeURIComponent(iptvPlayer.username.trim())}/${encodeURIComponent(iptvPlayer.password.trim())}/${playable.stream_id}.mkv`;
+                          const scheme = base.startsWith("https://") ? "https" : "http";
+                          window.location.href = `intent://${host}${path}#Intent;scheme=${scheme};package=org.videolan.vlc;type=video/*;`
+                            + `S.browser_fallback_url=${encodeURIComponent("https://play.google.com/store/apps/details?id=org.videolan.vlc")};end`;
+                          return;
+                        }
+                        if (playable && !playerReady) showToast("Saisis tes identifiants IPTV dans Réglages pour lancer le film dans VLC");
+                        setTimeout(() => { window.location.href = smartersIntent; }, playable ? 1200 : 0);
                       };
                       if (!onPrime && !iptvMatch) return null;
                       return (
                         <div className="flex gap-2 mb-3">
                           {iptvMatch && (
                             <button onClick={openIptv} className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#2E7D4F", color: "#fff" }}>
-                              <Icon name="tv" size={14} color="#fff" /> Regarder sur IPTV
+                              <Icon name={playable && playerReady ? "play" : "tv"} size={14} color="#fff" fill={playable && playerReady ? "#fff" : "none"} /> {playable && playerReady ? "Regarder sur IPTV" : "Ouvrir Smarters"}
                             </button>
                           )}
                           {onPrime && (
