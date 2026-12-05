@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-2";
+const APP_VERSION = "2026.12.06-3";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -4499,7 +4499,18 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                               <Icon name="play" size={14} color={C.amber} /> Bande-annonce
                             </button>
                           )}
-                          {onPrime && (
+                          {onPrime && IS_TV_APP && (
+                            // TV : ouvre l'appli Prime Video (Android TV) avec une recherche du titre si elle
+                            // l'accepte, sinon simplement l'appli ; le titre à chercher est rappelé.
+                            <button onClick={() => {
+                              showToast(`Prime Video : cherche « ${title} »`);
+                              window.location.href = `intent:#Intent;action=android.intent.action.SEARCH;package=com.amazon.amazonvideo.livingroom;S.query=${encodeURIComponent(title)};end`;
+                            }}
+                              className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#0F79AF", color: "#fff" }}>
+                              <Icon name="play" size={14} color="#fff" fill="#fff" /> Prime Video
+                            </button>
+                          )}
+                          {onPrime && !IS_TV_APP && (
                             <a href={`https://www.primevideo.com/search/ref=atv_nb_sug?ie=UTF8&phrase=${encodeURIComponent(title)}`} target="_blank" rel="noopener noreferrer"
                               className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#0F79AF", color: "#fff" }}>
                               <Icon name="play" size={14} color="#fff" fill="#fff" /> {iptvMatch ? "Prime Video" : "Chercher sur Prime Video"}
