@@ -569,8 +569,18 @@ function CeSoir() {
   // de l'app. Ajouter un flux = editer ce fichier et pousser, aucun code a toucher.
   const [feedsManifest, setFeedsManifest] = useState(null);
   const [iptvCatalog, setIptvCatalog] = useState(null);
+  // Catalogue LoveMarcel (flux/lovemarcel-catalog.json, mis à jour chaque nuit par un workflow n8n
+  // qui lit le plan du site lovemarcel.fr et rapproche chaque titre de TMDB). lmIndex : clé
+  // "movie-123" / "tv-456" -> entrée du catalogue (avec l'URL de la fiche LoveMarcel).
+  const [lmCatalog, setLmCatalog] = useState(null);
+  const [lmUnmatchedOpen, setLmUnmatchedOpen] = useState(false);
   const [iptvMatchForDetail, setIptvMatchForDetail] = useState(null);
   const [iptvOnly, setIptvOnly] = useState(false);
+  const lmIndex = useMemo(() => {
+    const m = new Map();
+    for (const it of lmCatalog?.items || []) if (it.tmdb_id) m.set(`${it.media_type}-${it.tmdb_id}`, it);
+    return m;
+  }, [lmCatalog]);
   const iptvIndex = useMemo(() => (iptvCatalog ? buildIptvIndex(iptvCatalog) : null), [iptvCatalog]);
   const [feedsError, setFeedsError] = useState("");
   const [fluxOpen, setFluxOpen] = useState(false);
@@ -1320,6 +1330,17 @@ function CeSoir() {
     })();
   }, []);
 
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch("./flux/lovemarcel-catalog.json", { cache: "no-cache" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data?.items) && data.items.length) setLmCatalog(data);
+      } catch { /* pas encore de catalogue : bouton et badges simplement absents */ }
+    })();
+  }, []);
+
   // Rapprochement calculé à part (pas inline dans le rendu de la fiche détail) : le catalogue
   // fait plusieurs dizaines de milliers d'entrées, le refaire à chaque re-render de la fiche
   // (like/dislike/vu, etc.) coûterait cher pour rien — on ne le recalcule que quand la fiche ou
@@ -1459,6 +1480,13 @@ function CeSoir() {
       if (filters.iptv && iptvIndex) items = items.filter((it) => isOnIptv(iptvIndex, it));
       // Spécifiques à mes listes (mélange films/séries, fiches complètes avec durée).
       if (isMyList && filters.type) items = items.filter((it) => it.media_type === filters.type);
+      // Flux LoveMarcel : filtres propres au catalogue (version VF / VOSTFR…, étiquettes édito).
+      if (feed.id === "lovemarcel" && (filters.lmVersion || filters.lmTag)) {
+        items = items.filter((it) => {
+          const e = lmIndex.get(`${it.media_type}-${it.id}`);
+          return e && (!filters.lmVersion || (e.version || []).includes(filters.lmVersion)) && (!filters.lmTag || (e.tags || []).includes(filters.lmTag));
+        });
+      }
       if (isMyList && filters.maxRuntime) {
         items = items.filter((it) => {
           const rt = it.media_type === "movie" ? it.runtime : (it.episode_run_time?.[0] || it.last_episode_to_air?.runtime);
@@ -1473,7 +1501,7 @@ function CeSoir() {
           return (b.popularity || 0) - (a.popularity || 0);
         });
       }
-      const hasFeedFilter = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime;
+      const hasFeedFilter = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag;
 
       setResultsPage(page);
       setResultsHasMore(page < (data.total_pages || 1));
@@ -1490,7 +1518,7 @@ function CeSoir() {
       if (!append && seq === resultsReqRef.current) setResultsError("Impossible de charger ce flux (Worker/TMDB hors ligne ?).");
     }
     if (append) setResultsLoadingMore(false); else if (seq === resultsReqRef.current) setResultsLoading(false);
-  }, [seenIds, dislikedItems, likedItems, iptvIndex]);
+  }, [seenIds, dislikedItems, likedItems, iptvIndex, lmIndex]);
 
   function openFeed(feed) {
     setActiveFeed(feed);
@@ -1535,6 +1563,17 @@ function CeSoir() {
     }
     try { await navigator.clipboard.writeText(text); showToast("Liste copiée — colle-la dans WhatsApp ou un SMS."); }
     catch { showToast("Partage impossible sur cet appareil."); }
+  }
+
+  // Tout le catalogue LoveMarcel dans la grille, filtrable comme une de mes listes. Les titres
+  // introuvables sur TMDB sont listés à part (bouton dans l'en-tête du flux).
+  function openLoveMarcel() {
+    if (!lmCatalog) return;
+    const refs = lmCatalog.items.filter((it) => it.tmdb_id).map((it) => ({ id: it.tmdb_id, media_type: it.media_type }));
+    const unmatched = lmCatalog.items.filter((it) => !it.tmdb_id);
+    const feed = { id: "lovemarcel", type: "my-list", label: "LoveMarcel", refs, unmatched, filters: { genreIds: activeGenreIds, minVote: minRating, yearFrom: activeYearFrom ?? undefined, yearTo: activeYearTo ?? undefined, originCountries: activeCountries, sort: sortBy, iptv: iptvOnly, maxRuntime: activeMaxRuntime, type: null } };
+    setActiveFeed(feed);
+    runFeed({ feed, page: 1, append: false });
   }
 
   function closeFeed() {
@@ -1799,7 +1838,7 @@ Contraintes :
         sort: sortBy,
         iptv: iptvOnly,
         // Mes listes : type (Films/Séries) et durée persistent d'un changement de filtre à l'autre.
-        ...(inMyList ? { type: lastFeedRef.current.filters?.type ?? null, maxRuntime: activeMaxRuntime } : {}),
+        ...(inMyList ? { type: lastFeedRef.current.filters?.type ?? null, maxRuntime: activeMaxRuntime, lmVersion: lastFeedRef.current.filters?.lmVersion ?? null, lmTag: lastFeedRef.current.filters?.lmTag ?? null } : {}),
         ...overrides,
       };
       runFeed({ feed: { ...lastFeedRef.current, filters }, page: 1, append: false });
@@ -2700,6 +2739,13 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             <Icon name="tv" size={12} /> Dispo IPTV
           </button>
         )}
+        {lmCatalog && (
+          <button onClick={() => (activeFeed?.id === "lovemarcel" ? closeFeed() : openLoveMarcel())}
+            title={`Tout le catalogue LoveMarcel${lmCatalog.updated ? ` (mis à jour le ${lmCatalog.updated})` : ""}, filtrable`}
+            className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium flex items-center gap-1" style={{ background: activeFeed?.id === "lovemarcel" ? "#E0487A" : C.bgCard, color: activeFeed?.id === "lovemarcel" ? "#fff" : C.ink, border: `1px solid ${C.border}` }}>
+            <Icon name="heart" size={12} color={activeFeed?.id === "lovemarcel" ? "#fff" : "#E0487A"} /> LoveMarcel
+          </button>
+        )}
         <select value={activeMaxRuntime ?? ""} onChange={(e) => { const v = e.target.value ? Number(e.target.value) : null; setActiveMaxRuntime(v); applyFilters({ maxRuntime: v }); }}
           title="Fonctionne en Découverte (et recherche IA / Surprends-moi), pas en recherche par titre/acteur ni dans un flux."
           className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium" style={{ background: activeMaxRuntime ? C.amber : C.bgCard, border: `1px solid ${C.border}`, color: activeMaxRuntime ? "#1A1305" : C.ink }}>
@@ -2762,9 +2808,42 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             <p className="text-xs font-medium truncate">{activeFeed.label}</p>
             {activeFeed.description && <p className="text-[11px] truncate" style={{ color: C.inkMuted }}>{activeFeed.description}</p>}
           </div>
+          {activeFeed.unmatched?.length > 0 && (
+            <button onClick={() => setLmUnmatchedOpen(true)} className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
+              +{activeFeed.unmatched.length} hors TMDB
+            </button>
+          )}
           <button onClick={closeFeed} aria-label="Quitter le flux" className="p-1 shrink-0"><Icon name="x" size={15} color={C.inkMuted} /></button>
         </div>
       )}
+      {activeFeed?.id === "lovemarcel" && lmCatalog && (() => {
+        // Valeurs proposées : tirées du catalogue lui-même, étiquettes triées par fréquence.
+        const count = (key) => {
+          const m = new Map();
+          lmCatalog.items.forEach((it) => (it[key] || []).forEach((v) => m.set(v, (m.get(v) || 0) + 1)));
+          return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr"));
+        };
+        const versions = count("version");
+        const tags = count("tags").filter(([, n]) => n >= 2);
+        const f = activeFeed.filters || {};
+        const sel = (on) => ({ background: on ? "#E0487A" : C.bgCard, border: `1px solid ${C.border}`, color: on ? "#fff" : C.ink });
+        return (
+          <div className="px-5 pb-1 flex gap-2 overflow-x-auto scrollbar-none">
+            {versions.length > 0 && (
+              <select value={f.lmVersion || ""} onChange={(e) => applyFilters({ lmVersion: e.target.value || null })} className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium" style={sel(!!f.lmVersion)}>
+                <option value="">Version : Toutes</option>
+                {versions.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
+              </select>
+            )}
+            {tags.length > 0 && (
+              <select value={f.lmTag || ""} onChange={(e) => applyFilters({ lmTag: e.target.value || null })} className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium" style={sel(!!f.lmTag)}>
+                <option value="">Étiquette : Toutes</option>
+                {tags.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
+              </select>
+            )}
+          </div>
+        );
+      })()}
 
       <main className={`flex-1 px-5 py-6 relative ${(resultsView === "grid" || resultsView === "list") && results.length ? "" : "flex flex-col items-center justify-center"}`} style={{ minHeight: 460 }}>
         {resultsLoading && <div className="flex justify-center"><Icon name="loader" color={C.amber} size={26} /></div>}
@@ -3075,6 +3154,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                     <p className="text-sm truncate">{f.title}</p>
                     <p className="font-mono text-[11px] flex items-center gap-1.5" style={{ color: C.inkMuted }}>
                       <span>{f.year || ""}{f.year && f.media_type ? " · " : ""}{f.media_type === "movie" ? "Film" : f.media_type === "tv" ? "Série" : ""}</span>
+                      {f && typeof f === "object" && lmIndex.has(f.key) && (
+                        <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium" style={{ background: "#3A1426", border: "1px solid #E0487A", color: "#FF9CC0" }}>
+                          <Icon name="heart" size={9} color="#FF9CC0" /> LoveMarcel
+                        </span>
+                      )}
                       {onIptv(f) && (
                         <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium" style={{ background: "#12321F", border: "1px solid #2E7D4F", color: "#7EE0A6" }}>
                           <Icon name="tv" size={9} color="#7EE0A6" /> IPTV
@@ -3089,6 +3173,27 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           </div>
         );
       })()}
+
+      {lmUnmatchedOpen && activeFeed?.unmatched && (
+        <div className="fixed inset-0 z-50 flex items-end" style={{ background: "#000000a0" }} onClick={() => setLmUnmatchedOpen(false)}>
+          <div className="w-full rounded-t-2xl p-5 overflow-y-auto" style={{ background: C.bgCard, borderTop: `1px solid ${C.border}`, maxHeight: "80vh" }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="font-display text-xl">LoveMarcel · hors TMDB</h3>
+              <button onClick={() => setLmUnmatchedOpen(false)} aria-label="Fermer"><Icon name="x" size={20} color={C.inkMuted} /></button>
+            </div>
+            <p className="text-xs mb-3" style={{ color: C.inkMuted }}>Titres sans fiche TMDB fiable (courts, compilations, documentaires rares) : pas de filtres possibles, ils s'ouvrent sur LoveMarcel.</p>
+            {activeFeed.unmatched.filter((it) => (!activeFeed.filters?.lmVersion || (it.version || []).includes(activeFeed.filters.lmVersion)) && (!activeFeed.filters?.lmTag || (it.tags || []).includes(activeFeed.filters.lmTag))).map((it) => (
+              <a key={it.url} href={it.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 py-2" style={{ borderBottom: `1px solid ${C.border}`, color: C.ink }}>
+                <img src={it.image || FALLBACK_POSTER} alt="" className="w-16 h-10 object-cover rounded shrink-0" style={{ background: C.bg }} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm truncate">{it.title}</p>
+                  <p className="font-mono text-[11px]" style={{ color: C.inkMuted }}>{[it.year, it.media_type === "tv" ? "Série" : "Film", it.duration ? `${it.duration} min` : ""].filter(Boolean).join(" · ")}</p>
+                </div>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
 
       {episodesOpen && (
         <div className="fixed inset-0 z-50 flex items-end" style={{ background: "#000000a0" }} onClick={() => setEpisodesOpen(false)}>
@@ -3554,6 +3659,12 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                         <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ml-2" style={{ background: "#12321F", border: `1px solid #2E7D4F`, color: "#7EE0A6" }} title={`${iptvMatch.name}${iptvCatalog?.updated ? ` — catalogue du ${iptvCatalog.updated}` : ""}`}>
                           <Icon name="tv" size={10} color="#7EE0A6" /> Disponible sur ton IPTV
                         </span>
+                      )}
+                      {lmIndex.get(detailKey) && (
+                        <a href={lmIndex.get(detailKey).url} target="_blank" rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ml-2" style={{ background: "#3A1426", border: "1px solid #E0487A", color: "#FF9CC0" }}>
+                          <Icon name="heart" size={10} color="#FF9CC0" /> Sur LoveMarcel
+                        </a>
                       )}
                     </div>
                     {(d.genres || []).length > 0 && (

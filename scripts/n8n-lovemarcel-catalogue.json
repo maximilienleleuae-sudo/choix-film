@@ -1,0 +1,156 @@
+{
+  "name": "LoveMarcel → catalogue Quoi regarder",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "a1",
+      "name": "Chaque nuit à 4h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Construit le catalogue LoveMarcel rapproché de TMDB.\n// 1) Lit le plan du site public (sitemap.xml) : fiches /content/ (films, docs, courts) et /serie/.\n// 2) Pour chaque fiche : titre (og:title), année (« Année : »), durée, image.\n// 3) Cherche le titre sur TMDB via le Worker de l'app (aucune clé TMDB ici) et ne garde que les\n//    correspondances sûres : même titre (français ou original) ET année à ±1 an. Sinon tmdb_id = null\n//    (le titre reste listé dans l'app, rubrique « hors TMDB »).\nconst SITE = 'https://www.lovemarcel.fr';\nconst WORKER = 'https://royal-smoke-0062.maximilien-leleu-ae.workers.dev';\nconst UA = 'QuoiRegarder-catalog-sync/1.0 (usage personnel)';\nconst http = (url, json = false) => this.helpers.httpRequest({ url, method: 'GET', headers: { 'User-Agent': UA }, json, timeout: 30000 });\n\nconst decode = (s) => (s || '')\n  .replace(/&amp;/g, '&').replace(/&#0?39;|&rsquo;|&#x27;/g, \"'\").replace(/&quot;/g, '\"')\n  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').trim();\nconst norm = (s) => (s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();\nconst yearOf = (r) => Number((r.release_date || r.first_air_date || '').slice(0, 4)) || null;\n\nfunction parsePage(html) {\n  const meta = (p) => decode((html.match(new RegExp(`<meta[^>]+property=\"${p}\"[^>]+content=\"([^\"]*)\"`)) || [])[1]);\n  const text = html.replace(/<script[\\s\\S]*?<\\/script>/g, ' ').replace(/<style[\\s\\S]*?<\\/style>/g, ' ')\n    .replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ');\n  const year = (text.match(/ANN[ÉE]E\\s*:\\s*((?:19|20)\\d{2})/i) || [])[1];\n  const duration = (text.match(/DUR[ÉE]E\\s*:\\s*(\\d+)\\s*min/i) || [])[1];\n  // Métadonnées LoveMarcel : listes <ul class=\"tags-list\"> sous chaque libellé « Genres : », etc.\n  const field = (label) => {\n    const m = html.match(new RegExp(`modal-title\">\\\\s*${label}\\\\s*:?\\\\s*</p>([\\\\s\\\\S]*?)</ul>`, 'i'));\n    if (!m) return [];\n    return [...m[1].matchAll(/<li[^>]*>([\\s\\S]*?)<\\/li>/g)].map((x) => decode(x[1].replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' '))).filter(Boolean);\n  };\n  const cap = (v) => v.charAt(0).toUpperCase() + v.slice(1).toLowerCase();\n  const genres = field('Genres');\n  const version = field('Version').map((v) => v.toUpperCase());\n  // Étiquettes édito : on retire celles qui répètent un genre ou la version (« DRAME », « VERSION FRANÇAISE »).\n  const genreSet = new Set(genres.map((g) => norm(g)));\n  const tags = [...new Set(field('[ÉE]tiquettes? [ée]dito').map(cap))]\n    .filter((t) => !genreSet.has(norm(t)) && !/^version /i.test(t));\n  return {\n    title: meta('og:title'), image: meta('og:image') || null,\n    year: year ? Number(year) : null, duration: duration ? Number(duration) : null,\n    genres, version, countries: field('Pays'), directors: field('R[ée]alisat(?:eur|rice)s?'), tags,\n  };\n}\n\nasync function matchTmdb(item) {\n  const kind = item.media_type === 'tv' ? 'tv' : 'movie';\n  const q = encodeURIComponent(item.title);\n  const res = await http(`${WORKER}/tmdb/search/${kind}?query=${q}&language=fr-FR`, true);\n  const nt = norm(item.title);\n  const hit = (res.results || []).slice(0, 10).find((r) => {\n    const same = norm(r.title || r.name) === nt || norm(r.original_title || r.original_name) === nt;\n    const y = yearOf(r);\n    return same && (!item.year || !y || Math.abs(y - item.year) <= 1);\n  });\n  return hit ? hit.id : null;\n}\n\nconst sitemap = await http(`${SITE}/sitemap.xml`);\nconst urls = [...String(sitemap).matchAll(/<loc>([^<]+)<\\/loc>/g)].map((m) => m[1])\n  .filter((u) => /\\/(content|serie)\\//.test(u));\n\nconst items = [];\nconst BATCH = 5;\nfor (let i = 0; i < urls.length; i += BATCH) {\n  const chunk = await Promise.all(urls.slice(i, i + BATCH).map(async (url) => {\n    try {\n      const info = parsePage(String(await http(url)));\n      if (!info.title) return null;\n      const entry = { url, media_type: url.includes('/serie/') ? 'tv' : 'movie', ...info, tmdb_id: null };\n      try { entry.tmdb_id = await matchTmdb(entry); } catch (e) { /* TMDB indisponible : titre gardé hors TMDB */ }\n      return entry;\n    } catch (e) { return null; } // page en erreur : ignorée ce jour-là\n  }));\n  items.push(...chunk.filter(Boolean));\n}\n\n// Garde-fou : si le site ne répond pas correctement, on ne remplace pas un bon catalogue par un vide.\nif (items.length < 50) throw new Error(`Catalogue LoveMarcel anormalement petit (${items.length} titres) : rien n'est publié.`);\n\nitems.sort((a, b) => a.title.localeCompare(b.title, 'fr'));\nconst catalog = {\n  updated: new Date().toISOString().slice(0, 10),\n  source: 'lovemarcel.fr',\n  matched: items.filter((it) => it.tmdb_id).length,\n  total: items.length,\n  items,\n};\nreturn [{ json: { catalog, itemsJson: JSON.stringify(items), content: JSON.stringify(catalog) } }];\n"
+      },
+      "id": "a2",
+      "name": "Construire le catalogue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "accessToken",
+        "resource": "file",
+        "operation": "get",
+        "owner": "maximilienleleuae-sudo",
+        "repository": "choix-film",
+        "filePath": "flux/lovemarcel-catalog.json",
+        "asBinaryProperty": false,
+        "additionalParameters": {}
+      },
+      "id": "a3",
+      "name": "Lire le catalogue publié",
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "",
+          "name": "GitHub choix-film"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ne publie que si la liste des titres a changé (la date seule ne déclenche pas de commit, donc\n// pas de redéploiement Cloudflare inutile chaque nuit).\nconst built = $('Construire le catalogue').first().json;\nconst current = $input.first().json || {};\nlet previousItems = null;\ntry {\n  if (current.content) previousItems = JSON.stringify(JSON.parse(Buffer.from(current.content, 'base64').toString('utf8')).items);\n} catch (e) { previousItems = null; }\nif (previousItems === built.itemsJson) return [];\nreturn [{ json: { content: built.content, summary: `${built.catalog.matched}/${built.catalog.total} titres rapprochés de TMDB` } }];\n"
+      },
+      "id": "a4",
+      "name": "A changé ?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "accessToken",
+        "resource": "file",
+        "operation": "edit",
+        "owner": "maximilienleleuae-sudo",
+        "repository": "choix-film",
+        "filePath": "flux/lovemarcel-catalog.json",
+        "fileContent": "={{ $json.content }}",
+        "commitMessage": "=Maj catalogue LoveMarcel ({{ $json.summary }})"
+      },
+      "id": "a5",
+      "name": "Publier sur GitHub",
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "",
+          "name": "GitHub choix-film"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Chaque nuit à 4h": {
+      "main": [
+        [
+          {
+            "node": "Construire le catalogue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Construire le catalogue": {
+      "main": [
+        [
+          {
+            "node": "Lire le catalogue publié",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire le catalogue publié": {
+      "main": [
+        [
+          {
+            "node": "A changé ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A changé ?": {
+      "main": [
+        [
+          {
+            "node": "Publier sur GitHub",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris"
+  },
+  "pinData": {}
+}
