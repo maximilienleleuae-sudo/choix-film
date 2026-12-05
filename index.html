@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-1";
+const APP_VERSION = "2026.12.06-2";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -1483,6 +1483,7 @@ function CeSoir() {
       }
       const dir = DIRS[e.key];
       if (!dir) return;
+      if ((dir === "up" || dir === "down") && el && el.closest && el.closest("[data-fav-drawer]")) return; // géré par le tiroir
       if (editing && (dir === "left" || dir === "right")) return; // curseur dans le texte
       if (el && el.tagName === "SELECT" && (dir === "up" || dir === "down") && el.matches(":focus") && e.altKey) return;
       e.preventDefault();
@@ -1638,6 +1639,38 @@ function CeSoir() {
   // TV : à l'ouverture de « Mes listes », la télécommande arrive sur la première liste ; à la
   // fermeture, elle revient sur le bouton du haut.
   const favWasOpenRef = useRef(false);
+  // TV, tiroir « Mes listes » : haut / bas passent d'une ligne à l'autre dans un ordre fixe —
+  // listes (filtres) → « Ouvrir dans la grille » → titres —, gauche / droite restent libres
+  // (changer de liste, aller sur la corbeille d'un titre).
+  useEffect(() => {
+    if (!IS_TV_APP || !favDrawerOpen) return;
+    const onKey = (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const drawer = document.querySelector("[data-fav-drawer]");
+      const el = document.activeElement;
+      if (!drawer || !el || !drawer.contains(el)) return;
+      const tabs = [...drawer.querySelectorAll("[data-fav-tab]")];
+      const lines = [...drawer.querySelectorAll("[data-fav-line]")].filter((b) => !b.disabled);
+      const tabTarget = tabs.find((t) => t.getAttribute("aria-pressed") === "true") || tabs[0];
+      const seq = [tabTarget, ...lines].filter(Boolean);
+      let idx = -1;
+      if (el.hasAttribute("data-fav-tab")) idx = 0;
+      else {
+        const row = el.closest("[data-fav-row]");
+        const lineEl = el.hasAttribute("data-fav-line") ? el : row && row.querySelector("[data-fav-line]");
+        idx = lineEl ? seq.indexOf(lineEl) : -1;
+      }
+      if (idx === -1) return; // en-tête du tiroir : navigation normale
+      const next = seq[idx + (e.key === "ArrowDown" ? 1 : -1)];
+      if (!next) return;
+      e.preventDefault();
+      e.stopPropagation();
+      next.focus();
+      next.scrollIntoView({ block: "nearest" });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [favDrawerOpen]);
   useEffect(() => {
     if (!IS_TV_APP) return;
     if (favDrawerOpen) setTimeout(() => document.querySelector("[data-fav-drawer] [aria-pressed]")?.focus(), 80);
@@ -3723,7 +3756,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             </button>
             <div className="px-5 py-1 flex gap-2 mb-1 overflow-x-auto scrollbar-none">
               {drawerTabs.map((t) => (
-                <button key={t.id} onClick={() => toggleDrawerTab(t.id)} aria-pressed={favDrawerTabs.includes(t.id)} className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium flex items-center gap-1.5"
+                <button key={t.id} data-fav-tab onClick={() => toggleDrawerTab(t.id)} aria-pressed={favDrawerTabs.includes(t.id)} className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium flex items-center gap-1.5"
                   style={{ background: favDrawerTabs.includes(t.id) ? t.color : C.bg, color: favDrawerTabs.includes(t.id) ? t.dark : C.ink, border: `1px solid ${C.border}` }}>
                   <Icon name={t.icon} size={13} color={favDrawerTabs.includes(t.id) ? t.dark : t.color} fill={favDrawerTabs.includes(t.id) ? t.dark : "none"} /> {t.label} ({t.items.length})
                 </button>
@@ -3734,17 +3767,18 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             </p>
             <div className="px-5 pb-6 overflow-y-auto" style={{ maxHeight: "50vh" }}>
               {activeTab.items.length > 0 && (
-                <button onClick={() => openListInGrid(activeTab)} className="w-full rounded-lg py-2 mb-1 text-xs font-medium flex items-center justify-center gap-1.5"
+                <button data-fav-line onClick={() => openListInGrid(activeTab)} className="w-full rounded-lg py-2 mb-1 text-xs font-medium flex items-center justify-center gap-1.5"
                   style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
                   <Icon name="search" size={13} color={C.amber} /> Ouvrir dans la grille et filtrer
                 </button>
               )}
               {activeTab.items.length === 0 && <p className="text-xs pb-3" style={{ color: C.inkMuted }}>{activeTab.empty}</p>}
               {activeTab.items.map((f) => (
-                <div key={f.key} className="flex items-center gap-3 py-2" style={{ borderBottom: `1px solid ${C.border}` }}>
-                  <button className="shrink-0" onClick={() => f.id && openDetail({ id: f.id, media_type: f.media_type })} disabled={!f.id}>
-                    <img src={f.poster ? `https://image.tmdb.org/t/p/w92${f.poster}` : FALLBACK_POSTER} alt="" className="w-10 h-14 object-cover rounded" style={{ background: C.bg }} />
-                  </button>
+                <div key={f.key} data-fav-row className="flex items-center gap-3 py-2" style={{ borderBottom: `1px solid ${C.border}` }}>
+                  {/* Ligne entière = un seul bouton (affiche + titre) : à la télécommande, flèche bas
+                      d'un titre au suivant, flèche droite pour la corbeille. */}
+                  <button data-fav-line className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg" onClick={() => f.id && openDetail({ id: f.id, media_type: f.media_type })} disabled={!f.id}>
+                    <img src={f.poster ? `https://image.tmdb.org/t/p/w92${f.poster}` : FALLBACK_POSTER} alt="" className="w-10 h-14 object-cover rounded shrink-0" style={{ background: C.bg }} />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm truncate">{f.title}</p>
                     <p className="font-mono text-[11px] flex items-center gap-1.5" style={{ color: C.inkMuted }}>
@@ -3761,6 +3795,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       )}
                     </p>
                   </div>
+                  </button>
                   {activeTab.onRemove && <button onClick={() => activeTab.onRemove(f.key)} aria-label="Retirer" className="p-2"><Icon name="trash" size={15} color={C.inkMuted} /></button>}
                 </div>
               ))}
