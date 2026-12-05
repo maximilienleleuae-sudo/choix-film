@@ -92,6 +92,38 @@ def fetch_xtream(base, username, password, action):
     raise RuntimeError(f"{action} impossible — " + " | ".join(errors))
 
 
+def diagnose(cfg):
+    """En cas d'échec IPTV : quelques vérifications, sans jamais écrire les identifiants dans le journal."""
+    import socket
+    base = cfg["server"].rstrip("/")
+    host = urllib.parse.urlparse(base).hostname or ""
+    u, p = cfg.get("username", ""), cfg.get("password", "")
+    log(f"Diagnostic : identifiant {len(u)} caractères, mot de passe {len(p)} caractères"
+        f"{', ESPACE au début ou à la fin' if u != u.strip() or p != p.strip() else ''}.")
+    try:
+        log(f"Diagnostic : {host} résolu en {socket.gethostbyname(host)}.")
+    except Exception as err:
+        log(f"Diagnostic : impossible de résoudre {host} ({err}).")
+    try:
+        ip = http("https://api.ipify.org", timeout=15).decode().strip()
+        log(f"Diagnostic : adresse IP publique de Home Assistant = {ip} (à comparer avec celle de la box).")
+    except Exception as err:
+        log(f"Diagnostic : IP publique inconnue ({err}).")
+    query = urllib.parse.urlencode({"username": u, "password": p})
+    for ua in USER_AGENTS[:2]:
+        try:
+            raw = http(f"{base}/player_api.php?{query}", headers={"User-Agent": ua, "Accept": "*/*"}, timeout=30)
+            try:
+                info = json.loads(raw).get("user_info", {})
+                log(f"Diagnostic : identification seule avec « {ua[:20]} » -> auth={info.get('auth')}, statut={info.get('status')}.")
+            except Exception:
+                log(f"Diagnostic : identification seule avec « {ua[:20]} » -> réponse non JSON : {raw[:120]!r}")
+        except urllib.error.HTTPError as err:
+            log(f"Diagnostic : identification seule avec « {ua[:20]} » -> HTTP {err.code}.")
+        except Exception as err:
+            log(f"Diagnostic : identification seule avec « {ua[:20]} » -> {err}.")
+
+
 def main():
     with open(CONFIG_FILE, encoding="utf-8-sig") as f:  # -sig : tolère un fichier enregistré avec BOM (Windows)
         cfg = json.load(f)
@@ -107,7 +139,11 @@ def main():
     }
 
     # 1. Catalogue IPTV
-    vod = fetch_xtream(base, cfg["username"], cfg["password"], "get_vod_streams")
+    try:
+        vod = fetch_xtream(base, cfg["username"], cfg["password"], "get_vod_streams")
+    except Exception:
+        diagnose(cfg)
+        raise
     try:
         series = fetch_xtream(base, cfg["username"], cfg["password"], "get_series")
     except Exception as err:  # les séries sont un bonus : les films suffisent à publier
