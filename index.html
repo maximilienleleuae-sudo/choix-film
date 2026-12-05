@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-20";
+const APP_VERSION = "2026.12.05-21";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -3947,7 +3947,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                 <div className="mb-3">
                   <p className="text-xs mb-2" style={{ color: C.inkMuted }}>Tester VLC sur cet appareil :</p>
                   <div className="flex gap-2">
-                    <button onClick={() => openUrlInVlc("https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4")}
+                    <button onClick={() => openUrlInVlc("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4")}
                       className="flex-1 text-center text-sm py-2.5 rounded-lg" style={{ background: C.bg, color: C.ink, border: `1px solid ${C.border}` }}>
                       Vidéo de test (Internet)
                     </button>
@@ -3962,7 +3962,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                   <p className="text-xs mt-3 mb-1.5" style={{ color: C.inkMuted }}>
                     Adresses à coller dans VLC (Parcourir → Flux réseau), pour tester sans passer par l'app :
                   </p>
-                  {[["Vidéo de test", "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"],
+                  {[["Vidéo de test", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"],
                     ["Vidéo de test (http)", "http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"],
                     ...(ready && testMovie ? [["Film IPTV de test", iptvStreamUrl(iptvPlayer, "movie", testMovie.stream_id, "mkv")]] : [])].map(([label, url]) => (
                     <div key={label} className="flex gap-2 mb-1.5 items-center">
