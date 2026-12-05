@@ -342,7 +342,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-4";
+const APP_VERSION = "2026.12.05-5";
 
 function titleOf(item) { return item.title || item.name || "Sans titre"; }
 function genreIdsOf(item) {
@@ -3805,9 +3805,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       // selon TMDB, ou présent dans le catalogue LoveMarcel (regardé via Prime).
                       const onPrime = watchProviders.some((p) => /amazon|prime video/i.test(p.provider_name)) || lmIndex.has(detailKey);
                       // IPTV Smarters Pro (Android) n'a pas de lien vers un titre précis : on copie le
-                      // titre (à coller dans sa recherche) puis on ouvre l'app via un lien « intent »
-                      // Android, avec repli sur sa page Play Store si elle n'est pas installée.
-                      const smartersIntent = "intent://#Intent;package=com.nst.iptvsmarterstvbox;S.browser_fallback_url=" + encodeURIComponent("https://play.google.com/store/apps/details?id=com.nst.iptvsmarterstvbox") + ";end";
+                      // titre (à coller dans sa recherche) puis on lance l'app comme depuis son icône
+                      // (lien « intent » Android vers son écran de démarrage). L'app est installée hors
+                      // Play Store (APK) : pas de page Store de repli.
+                      const smartersIntent = "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;"
+                        + "package=com.nst.iptvsmarterstvbox;component=com.nst.iptvsmarterstvbox/.view.activity.SplashActivity;end";
                       const openIptv = async () => {
                         try { await navigator.clipboard.writeText(title); showToast(`« ${title} » copié — colle-le dans la recherche`); } catch {}
                         setTimeout(() => { window.location.href = smartersIntent; }, 400);
