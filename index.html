@@ -342,7 +342,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-3";
+const APP_VERSION = "2026.12.05-4";
 
 function titleOf(item) { return item.title || item.name || "Sans titre"; }
 function genreIdsOf(item) {
@@ -3804,12 +3804,29 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       // Bouton affiché seulement si le titre y est : Prime Video ou une de ses chaînes
                       // selon TMDB, ou présent dans le catalogue LoveMarcel (regardé via Prime).
                       const onPrime = watchProviders.some((p) => /amazon|prime video/i.test(p.provider_name)) || lmIndex.has(detailKey);
-                      if (!onPrime) return null;
+                      // IPTV Smarters Pro (Android) n'a pas de lien vers un titre précis : on copie le
+                      // titre (à coller dans sa recherche) puis on ouvre l'app via un lien « intent »
+                      // Android, avec repli sur sa page Play Store si elle n'est pas installée.
+                      const smartersIntent = "intent://#Intent;package=com.nst.iptvsmarterstvbox;S.browser_fallback_url=" + encodeURIComponent("https://play.google.com/store/apps/details?id=com.nst.iptvsmarterstvbox") + ";end";
+                      const openIptv = async () => {
+                        try { await navigator.clipboard.writeText(title); showToast(`« ${title} » copié — colle-le dans la recherche`); } catch {}
+                        setTimeout(() => { window.location.href = smartersIntent; }, 400);
+                      };
+                      if (!onPrime && !iptvMatch) return null;
                       return (
-                        <a href={`https://www.primevideo.com/search/ref=atv_nb_sug?ie=UTF8&phrase=${encodeURIComponent(title)}`} target="_blank" rel="noopener noreferrer"
-                          className="w-full mb-3 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#0F79AF", color: "#fff" }}>
-                          <Icon name="play" size={14} color="#fff" fill="#fff" /> Chercher sur Prime Video
-                        </a>
+                        <div className="flex gap-2 mb-3">
+                          {iptvMatch && (
+                            <button onClick={openIptv} className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#2E7D4F", color: "#fff" }}>
+                              <Icon name="tv" size={14} color="#fff" /> Regarder sur IPTV
+                            </button>
+                          )}
+                          {onPrime && (
+                            <a href={`https://www.primevideo.com/search/ref=atv_nb_sug?ie=UTF8&phrase=${encodeURIComponent(title)}`} target="_blank" rel="noopener noreferrer"
+                              className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#0F79AF", color: "#fff" }}>
+                              <Icon name="play" size={14} color="#fff" fill="#fff" /> {iptvMatch ? "Prime Video" : "Chercher sur Prime Video"}
+                            </a>
+                          )}
+                        </div>
                       );
                     })()}
                     <p className="text-sm leading-snug mb-4" style={{ color: C.inkMuted }}>{d.overview || "Synopsis non disponible."}</p>
