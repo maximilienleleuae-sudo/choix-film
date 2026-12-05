@@ -326,14 +326,18 @@ export default {
           return new Response(raw || "{}", { headers: jsonHeaders });
         }
         if (url.pathname === "/shared/progress-set" && request.method === "POST") {
-          const { key, pos, dur, done, remove } = await request.json();
+          const { key, pos, dur, done, remove, meta } = await request.json();
           if (!/^(movie|tv|ep)-\w+$/.test(String(key || ""))) {
             return new Response(JSON.stringify({ error: "Clé invalide" }), { status: 400, headers: jsonHeaders });
           }
           const raw = await env.CE_SOIR_KV.get("play-progress");
           let map = raw ? JSON.parse(raw) : {};
           if (remove) delete map[key];
-          else map[key] = { pos: Math.max(0, Number(pos) || 0), dur: Math.max(0, Number(dur) || 0), done: !!done, at: Date.now() };
+          else {
+            map[key] = { pos: Math.max(0, Number(pos) || 0), dur: Math.max(0, Number(dur) || 0), done: !!done, at: Date.now() };
+            // Infos pour la liste « Reprendre » (titre, affiche, de quoi relancer) : bornées en taille.
+            if (meta && typeof meta === "object" && JSON.stringify(meta).length < 2000) map[key].meta = meta;
+          }
           const entries = Object.entries(map).sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).slice(0, 800);
           map = Object.fromEntries(entries);
           await env.CE_SOIR_KV.put("play-progress", JSON.stringify(map));

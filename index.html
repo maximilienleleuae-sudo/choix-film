@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-4";
+const APP_VERSION = "2026.12.06-5";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -1540,7 +1540,11 @@ function CeSoir() {
     } else if (reached > 60000 && elapsed > 60000) {
       // Position estimée (pauses comprises) : reprise un peu avant, pour ne rien rater.
       const at = pos > 0 ? pos : Math.max(0, reached - 30000);
-      saveProgress(key, { pos: at, dur: total, done: false });
+      // Infos pour la liste « Reprendre » (relancer sans repasser par la fiche).
+      const si = ctx.seenItem || {};
+      const meta = { title: ctx.title || si.title || "", kind: ctx.kind, id: ctx.id, ext: ctx.ext || "mkv", expectedMs: ctx.expectedMs || 0,
+        isLastEpisode: !!ctx.isLastEpisode, item: { id: si.id, media_type: si.media_type, title: si.title, poster_path: si.poster_path, release_date: si.release_date, first_air_date: si.first_air_date } };
+      saveProgress(key, { pos: at, dur: total, done: false, meta });
       showToast(`Reprise mémorisée vers ${formatMinutes(at)}`);
     }
   }
@@ -3725,7 +3729,27 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
       )}
 
       {(() => {
+        // « Reprendre » : films et épisodes commencés sur la TV (position mémorisée, non terminés).
+        const resumeItems = Object.entries(playProgress)
+          .filter(([, v]) => v && !v.done && v.pos > 60000 && v.meta && v.meta.id)
+          .sort((a, b) => (b[1].at || 0) - (a[1].at || 0))
+          .map(([key, v]) => ({
+            key, id: v.meta.item?.id, media_type: v.meta.item?.media_type, title: v.meta.title,
+            poster: v.meta.item?.poster_path, year: (v.meta.item?.release_date || v.meta.item?.first_air_date || "").slice(0, 4),
+            note: `Reprendre vers ${formatMinutes(v.pos)}${v.dur ? ` / ${formatMinutes(v.dur)}` : ""}`, progress: v,
+          }));
+        const resumeTab = {
+          id: "reprendre", label: "Reprendre", icon: "play", color: "#7EE0A6", dark: "#0A1B0D", items: resumeItems,
+          onRemove: (key) => { saveProgress(key, null); showToast("Retiré de « Reprendre »"); }, removeLabel: "Oublier", removeIcon: "x",
+          onOpen: (f) => {
+            const m = f.progress.meta;
+            setFavDrawerOpen(false);
+            startPlayback({ key: f.key, title: m.title, kind: m.kind, id: m.id, ext: m.ext, expectedMs: m.expectedMs, isLastEpisode: m.isLastEpisode, seenItem: m.item });
+          },
+          empty: "Les films et épisodes commencés dans VLC depuis la TV, et pas terminés, apparaissent ici.",
+        };
         const drawerTabs = [
+          resumeTab,
           { id: "perso", label: "Perso", icon: "heart", color: C.amber, dark: "#1A1305", items: favorites, onRemove: removeFavorite, empty: "Glisse une carte vers la droite (ou ♥) pour la garder ici — liée à ton identité (choisie dans les Réglages), pas à l'appareil." },
           { id: "foyer", label: "Foyer", icon: "home", color: C.teal, dark: "#0A1614", items: sharedFavorites, onRemove: removeSharedFavorite, empty: "Ajoutez des titres à la sélection du foyer (icône maison) — visible par vous deux." },
           { id: "vu", label: "Déjà vu", icon: "eyeOff", color: C.inkMuted, dark: C.bg, items: seenItems, onRemove: removeSeen, empty: "Marque des titres comme déjà vus (icône œil barré) pour les retrouver ici." },
@@ -3781,7 +3805,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               {selectedTabs.length > 1 ? "Titres présents dans toutes les listes cochées. " : ""}Touche plusieurs listes pour voir les titres qu'elles ont en commun.
             </p>
             <div className="px-5 pb-6 overflow-y-auto" style={{ maxHeight: "50vh" }}>
-              {activeTab.items.length > 0 && (
+              {activeTab.items.length > 0 && !activeTab.onOpen && (
                 <button data-fav-line onClick={() => openListInGrid(activeTab)} className="w-full rounded-lg py-2 mb-1 text-xs font-medium flex items-center justify-center gap-1.5"
                   style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
                   <Icon name="search" size={13} color={C.amber} /> Ouvrir dans la grille et filtrer
@@ -3792,12 +3816,13 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                 <div key={f.key} data-fav-row className="flex items-center gap-3 py-2" style={{ borderBottom: `1px solid ${C.border}` }}>
                   {/* Ligne entière = un seul bouton (affiche + titre) : à la télécommande, flèche bas
                       d'un titre au suivant, flèche droite pour la corbeille. */}
-                  <button data-fav-line className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg" onClick={() => f.id && openDetail({ id: f.id, media_type: f.media_type })} disabled={!f.id}>
+                  <button data-fav-line className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg" onClick={() => (activeTab.onOpen ? activeTab.onOpen(f) : f.id && openDetail({ id: f.id, media_type: f.media_type }))} disabled={!f.id && !activeTab.onOpen}>
                     <img src={f.poster ? `https://image.tmdb.org/t/p/w92${f.poster}` : FALLBACK_POSTER} alt="" className="w-10 h-14 object-cover rounded shrink-0" style={{ background: C.bg }} />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm truncate">{f.title}</p>
                     <p className="font-mono text-[11px] flex items-center gap-1.5" style={{ color: C.inkMuted }}>
                       <span>{f.year || ""}{f.year && f.media_type ? " · " : ""}{f.media_type === "movie" ? "Film" : f.media_type === "tv" ? "Série" : ""}</span>
+                      {f.note && <span style={{ color: "#7EE0A6" }}>· {f.note}</span>}
                       {f && typeof f === "object" && lmIndex.has(f.key) && (
                         <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium" style={{ background: "#3A1426", border: "1px solid #E0487A", color: "#FF9CC0" }}>
                           <Icon name="heart" size={9} color="#FF9CC0" /> LoveMarcel
@@ -3811,7 +3836,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                     </p>
                   </div>
                   </button>
-                  {activeTab.onRemove && <button onClick={() => activeTab.onRemove(f.key)} aria-label="Retirer" className="p-2"><Icon name="trash" size={15} color={C.inkMuted} /></button>}
+                  {activeTab.onRemove && (
+                    <button onClick={() => activeTab.onRemove(f.key)} aria-label={activeTab.removeLabel || "Retirer"} className="p-2 flex items-center gap-1 text-xs" style={{ color: C.inkMuted }}>
+                      <Icon name={activeTab.removeIcon || "trash"} size={15} color={C.inkMuted} />{activeTab.removeLabel ? ` ${activeTab.removeLabel}` : ""}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
