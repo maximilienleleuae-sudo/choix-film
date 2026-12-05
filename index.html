@@ -1424,7 +1424,8 @@ function CeSoir() {
         const details = [];
         for (let i = 0; i < refs.length; i += 10) {
           const chunk = await Promise.all(refs.slice(i, i + 10).map((r) =>
-            tmdbFetch(`/${r.media_type === "tv" ? "tv" : "movie"}/${r.id}`).then((d) => ({ ...d, media_type: r.media_type === "tv" ? "tv" : "movie" })).catch(() => null)));
+            // Classification française jointe à la fiche : permet le filtre Classification sur mes listes et LoveMarcel.
+            tmdbFetch(`/${r.media_type === "tv" ? "tv" : "movie"}/${r.id}`, { append_to_response: r.media_type === "tv" ? "content_ratings" : "release_dates" }).then((d) => ({ ...d, media_type: r.media_type === "tv" ? "tv" : "movie" })).catch(() => null)));
           details.push(...chunk.filter(Boolean));
           if (seq !== resultsReqRef.current) return; // liste quittée ou autre recherche lancée entre-temps
           if (refs.length > 10) setActiveFeed({ ...feed, description: `Chargement ${Math.min(i + 10, refs.length)} / ${refs.length}…` });
@@ -1487,6 +1488,9 @@ function CeSoir() {
           return e && (!filters.lmVersion || (e.version || []).includes(filters.lmVersion)) && (!filters.lmTag || (e.tags || []).includes(filters.lmTag));
         });
       }
+      // Âge (classification FR de TMDB) : même règle qu'en Découverte, un titre sans classification
+      // française connue est écarté quand le filtre est actif.
+      if (isMyList && filters.certifications?.length) items = items.filter((it) => filters.certifications.includes(certForFR(it, it.media_type)));
       if (isMyList && filters.maxRuntime) {
         items = items.filter((it) => {
           const rt = it.media_type === "movie" ? it.runtime : (it.episode_run_time?.[0] || it.last_episode_to_air?.runtime);
@@ -1501,7 +1505,7 @@ function CeSoir() {
           return (b.popularity || 0) - (a.popularity || 0);
         });
       }
-      const hasFeedFilter = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag;
+      const hasFeedFilter = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag || filters.certifications?.length;
 
       setResultsPage(page);
       setResultsHasMore(page < (data.total_pages || 1));
@@ -1536,7 +1540,7 @@ function CeSoir() {
       })
       .filter((r) => r && r.id && (r.media_type === "movie" || r.media_type === "tv"));
     if (!refs.length) { showToast("Cette liste est vide."); return; }
-    const feed = { id: `list-${tab.id}`, type: "my-list", label: `Ma liste : ${tab.label}`, refs, filters: { genreIds: activeGenreIds, minVote: minRating, yearFrom: activeYearFrom ?? undefined, yearTo: activeYearTo ?? undefined, originCountries: activeCountries, sort: sortBy, iptv: iptvOnly, maxRuntime: activeMaxRuntime, type: null } };
+    const feed = { id: `list-${tab.id}`, type: "my-list", label: `Ma liste : ${tab.label}`, refs, filters: { genreIds: activeGenreIds, minVote: minRating, yearFrom: activeYearFrom ?? undefined, yearTo: activeYearTo ?? undefined, originCountries: activeCountries, sort: sortBy, iptv: iptvOnly, maxRuntime: activeMaxRuntime, certifications: activeCertifications, type: null } };
     setFavDrawerOpen(false);
     setActiveFeed(feed);
     runFeed({ feed, page: 1, append: false });
@@ -1571,7 +1575,7 @@ function CeSoir() {
     if (!lmCatalog) return;
     const refs = lmCatalog.items.filter((it) => it.tmdb_id).map((it) => ({ id: it.tmdb_id, media_type: it.media_type }));
     const unmatched = lmCatalog.items.filter((it) => !it.tmdb_id);
-    const feed = { id: "lovemarcel", type: "my-list", label: "LoveMarcel", refs, unmatched, filters: { genreIds: activeGenreIds, minVote: minRating, yearFrom: activeYearFrom ?? undefined, yearTo: activeYearTo ?? undefined, originCountries: activeCountries, sort: sortBy, iptv: iptvOnly, maxRuntime: activeMaxRuntime, type: null } };
+    const feed = { id: "lovemarcel", type: "my-list", label: "LoveMarcel", refs, unmatched, filters: { genreIds: activeGenreIds, minVote: minRating, yearFrom: activeYearFrom ?? undefined, yearTo: activeYearTo ?? undefined, originCountries: activeCountries, sort: sortBy, iptv: iptvOnly, maxRuntime: activeMaxRuntime, certifications: activeCertifications, type: null } };
     setActiveFeed(feed);
     runFeed({ feed, page: 1, append: false });
   }
@@ -1803,7 +1807,7 @@ Contraintes :
     // Films/Séries n'a pas de sens non plus au milieu d'un flux dont le média est fixé à sa
     // définition : on quitte alors le flux plutôt que de le filtrer.
     const inMyList = inFeed && lastFeedRef.current.type === "my-list";
-    const incompatibleWithFeed = "providerIds" in overrides || "keywordIds" in overrides || "certifications" in overrides || (!inMyList && "maxRuntime" in overrides && overrides.maxRuntime);
+    const incompatibleWithFeed = "providerIds" in overrides || "keywordIds" in overrides || (!inMyList && "certifications" in overrides) || (!inMyList && "maxRuntime" in overrides && overrides.maxRuntime);
 
     // Dans une de mes listes, recliquer sur le type déjà filtré (Films ou Séries) revient au mélange.
     if (inMyList && "type" in overrides && overrides.type === lastFeedRef.current.filters?.type) overrides = { ...overrides, type: null };
@@ -1838,7 +1842,7 @@ Contraintes :
         sort: sortBy,
         iptv: iptvOnly,
         // Mes listes : type (Films/Séries) et durée persistent d'un changement de filtre à l'autre.
-        ...(inMyList ? { type: lastFeedRef.current.filters?.type ?? null, maxRuntime: activeMaxRuntime, lmVersion: lastFeedRef.current.filters?.lmVersion ?? null, lmTag: lastFeedRef.current.filters?.lmTag ?? null } : {}),
+        ...(inMyList ? { type: lastFeedRef.current.filters?.type ?? null, maxRuntime: activeMaxRuntime, lmVersion: lastFeedRef.current.filters?.lmVersion ?? null, lmTag: lastFeedRef.current.filters?.lmTag ?? null, certifications: activeCertifications } : {}),
         ...overrides,
       };
       runFeed({ feed: { ...lastFeedRef.current, filters }, page: 1, append: false });
