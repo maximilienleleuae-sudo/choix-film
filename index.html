@@ -361,7 +361,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-8";
+const APP_VERSION = "2026.12.05-9";
 
 function titleOf(item) { return item.title || item.name || "Sans titre"; }
 function genreIdsOf(item) {
@@ -2899,7 +2899,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         </button>
         <button onClick={() => setCertificationDrawerOpen(true)} className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium"
           style={{ background: activeCertifications.length ? C.amber : C.bgCard, border: `1px solid ${C.border}`, color: activeCertifications.length ? "#1A1305" : C.ink }}>
-          {activeCertifications.length ? `Classification (${activeCertifications.length})` : "Classification : Toutes"}
+          {activeCertifications.length ? `Âge (${activeCertifications.length})` : "Âge : Tous"}
         </button>
         {results.length > 0 && (
           <button onClick={shareResults} aria-label="Partager ces résultats" title="Partager ces résultats (WhatsApp, SMS…)"
@@ -3469,8 +3469,8 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         options={COUNTRIES_FR.map(([code, label]) => ({ value: code, label }))}
         selected={activeCountries} onToggle={toggleCountry} />
 
-      <FilterDrawer open={certificationDrawerOpen} onClose={() => setCertificationDrawerOpen(false)} title="Classification"
-        hint="Choix multiples : un titre classé exactement à l'un des paliers cochés ressort. Fonctionne en Découverte, pas en recherche par titre/acteur ni dans un flux."
+      <FilterDrawer open={certificationDrawerOpen} onClose={() => setCertificationDrawerOpen(false)} title="Âge"
+        hint="Âge conseillé en France (TMDB). Choix multiples : un titre classé exactement à l'un des paliers cochés ressort ; les titres sans âge connu sont masqués. Fonctionne en Découverte, dans LoveMarcel et Mes listes, pas en recherche par titre/acteur ni dans les autres flux."
         options={CERTIFICATIONS_FR.map(([code, label]) => ({ value: code, label }))}
         selected={activeCertifications} onToggle={toggleCertification} />
 
