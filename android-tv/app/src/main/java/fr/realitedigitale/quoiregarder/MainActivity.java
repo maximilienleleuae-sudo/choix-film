@@ -1,0 +1,243 @@
+package fr.realitedigitale.quoiregarder;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+
+/**
+ * Coquille Android TV de « Quoi regarder » : une WebView plein écran sur le site, qui sait en
+ * plus lancer les applis (VLC, Smarters, Prime Video…) que le site demande d'ouvrir.
+ */
+public class MainActivity extends Activity {
+
+    private static final String HOME_URL = "https://choix-film.pages.dev/";
+
+    // Pages qui restent dans l'appli (le site et la connexion Cloudflare Access / Google).
+    // Toute autre adresse ouverte en pleine page part vers l'appli Android correspondante.
+    private static final String[] INTERNAL_HOSTS = {
+            "choix-film.pages.dev",
+            "cloudflareaccess.com",
+            "accounts.google.com",
+            "google.com",
+            "gstatic.com",
+            "googleusercontent.com",
+    };
+
+    private WebView web;
+    private FrameLayout root;
+    private View fullscreenView;
+    private WebChromeClient.CustomViewCallback fullscreenCallback;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.rgb(16, 18, 26));
+        web = new WebView(this);
+        web.setBackgroundColor(Color.rgb(16, 18, 26));
+        root.addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setSupportMultipleWindows(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
+        // Le site détecte l'appli TV grâce à ce suffixe (sélecteur Max / Mathieu, mode TV…).
+        s.setUserAgentString(s.getUserAgentString() + " QuoiRegarderTV/1");
+
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(web, true);
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return handleUrl(request.getUrl().toString());
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleUrl(url);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) showOffline();
+            }
+        });
+
+        // Plein écran des bandes-annonces YouTube.
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (fullscreenView != null) { callback.onCustomViewHidden(); return; }
+                fullscreenView = view;
+                fullscreenCallback = callback;
+                root.addView(view, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                web.setVisibility(View.GONE);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                exitFullscreen();
+            }
+        });
+
+        if (savedInstanceState != null) web.restoreState(savedInstanceState);
+        else web.loadUrl(HOME_URL);
+    }
+
+    private boolean handleUrl(String url) {
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+
+        if (scheme.equals("intent")) {
+            launchIntentUrl(url);
+            return true;
+        }
+        if (scheme.equals("http") || scheme.equals("https")) {
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
+            for (String h : INTERNAL_HOSTS) {
+                if (host.equals(h) || host.endsWith("." + h)) return false;
+            }
+            // Adresse externe (Prime Video, TMDB…) : on tente l'appli dédiée, sinon on reste ici.
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, uri);
+                i.addCategory(Intent.CATEGORY_BROWSABLE);
+                startActivity(i);
+                return true;
+            } catch (ActivityNotFoundException e) {
+                return false;
+            }
+        }
+        // market:, tel:, etc.
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Aucune appli pour ouvrir ce lien", Toast.LENGTH_SHORT).show();
+        }
+        return true;
+    }
+
+    /** intent://…#Intent;package=…;end, comme le fait Chrome (VLC, Smarters). */
+    private void launchIntentUrl(String url) {
+        Intent intent;
+        try {
+            intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+        } catch (Exception e) {
+            Toast.makeText(this, "Lien non reconnu", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        intent.setComponent(null);
+        intent.setSelector(null);
+        try {
+            startActivity(intent);
+            return;
+        } catch (ActivityNotFoundException ignored) { }
+
+        // Appli ciblée introuvable : une appli « lanceur » du même paquet (Smarters n'a pas de
+        // lien direct), sinon la fiche Play Store, sinon l'adresse de secours.
+        String pkg = intent.getPackage();
+        if (pkg != null) {
+            Intent launch = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+            if (launch == null) launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                try { startActivity(launch); return; } catch (ActivityNotFoundException ignored) { }
+            }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg)));
+                return;
+            } catch (ActivityNotFoundException ignored) { }
+        }
+        String fallback = intent.getStringExtra("browser_fallback_url");
+        if (fallback != null) web.loadUrl(fallback);
+        else Toast.makeText(this, "Appli non installée", Toast.LENGTH_LONG).show();
+    }
+
+    private void showOffline() {
+        String html = "<html><body style='background:#10121A;color:#F0ECE4;font-family:sans-serif;"
+                + "display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0'>"
+                + "<p style='font-size:28px'>Pas de connexion au site</p>"
+                + "<button autofocus onclick=\"location.href='" + HOME_URL + "'\" "
+                + "style='font-size:24px;padding:14px 32px;border-radius:12px;border:0;background:#E8A43C;color:#1A1305'>"
+                + "Réessayer</button></body></html>";
+        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+    }
+
+    private void exitFullscreen() {
+        if (fullscreenView == null) return;
+        root.removeView(fullscreenView);
+        fullscreenView = null;
+        web.setVisibility(View.VISIBLE);
+        if (fullscreenCallback != null) fullscreenCallback.onCustomViewHidden();
+        fullscreenCallback = null;
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (fullscreenView != null) { exitFullscreen(); return true; }
+            // Le site ferme d'abord sa fenêtre ouverte (fiche, filtres…) s'il en a une ;
+            // sinon on revient en arrière, et en dernier recours on quitte.
+            web.evaluateJavascript(
+                    "(function(){try{return window.__tvBack ? String(window.__tvBack()) : 'false'}catch(e){return 'false'}})()",
+                    value -> {
+                        if ("\"true\"".equals(value)) return;
+                        if ("\"exit\"".equals(value)) { finish(); return; }
+                        if (web.canGoBack()) web.goBack();
+                        else finish();
+                    });
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        web.saveState(outState);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        web.onPause();
+        CookieManager.getInstance().flush();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        web.onResume();
+    }
+}

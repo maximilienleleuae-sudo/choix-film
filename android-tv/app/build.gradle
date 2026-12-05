@@ -1,0 +1,50 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "fr.realitedigitale.quoiregarder"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "fr.realitedigitale.quoiregarder"
+        minSdk 21
+        targetSdk 34
+        // Incrémenté à chaque build par GitHub Actions (numéro de run) : permet d'installer
+        // une nouvelle version par-dessus l'ancienne.
+        versionCode = Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+
+    signingConfigs {
+        // Clé fournie par le secret GitHub TV_KEYSTORE_B64 (même clé à chaque build, donc mises
+        // à jour possibles sans désinstaller). Sans secret : clé de debug, différente à chaque build.
+        release {
+            def ks = file(System.getenv("TV_KEYSTORE_PATH") ?: "nope.jks")
+            if (ks.exists()) {
+                storeFile ks
+                storePassword System.getenv("TV_KEYSTORE_PASSWORD")
+                keyAlias "quoiregarder"
+                keyPassword System.getenv("TV_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            def ks = file(System.getenv("TV_KEYSTORE_PATH") ?: "nope.jks")
+            signingConfig ks.exists() ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

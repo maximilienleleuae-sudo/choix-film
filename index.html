@@ -361,7 +361,9 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-9";
+const APP_VERSION = "2026.12.05-10";
+// Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
+const IS_TV_APP = /QuoiRegarderTV/.test(navigator.userAgent || "");
 
 function titleOf(item) { return item.title || item.name || "Sans titre"; }
 function genreIdsOf(item) {
@@ -1331,7 +1333,13 @@ function CeSoir() {
     };
     window.history.pushState({ qrRoot: 1 }, "");
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    // Touche Retour de la télécommande (APK Android TV) : ferme la fenêtre du dessus via le même
+    // mécanisme d'historique ; à l'accueil, l'APK quitte l'appli au lieu d'afficher le toast.
+    window.__tvBack = () => {
+      if (openOverlaysRef.current.length) { window.history.back(); return "true"; }
+      return "exit";
+    };
+    return () => { window.removeEventListener("popstate", onPop); delete window.__tvBack; };
   }, []);
 
   // Chargement du catalogue de flux. Fichier statique servi par Cloudflare Pages a cote de
@@ -2714,6 +2722,19 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           <h1 className="font-display text-3xl">{momentOfDay()}</h1>
         </div>
         <div className="flex items-center gap-2">
+          {IS_TV_APP && (
+            // Sur la TV (pas d'identité Cloudflare à la maison), on change de profil en un clic :
+            // seule la sélection perso et les notifications en dépendent, le reste est partagé.
+            <div className="flex rounded-full p-0.5 mr-1" style={{ background: C.bgCard, border: `1px solid ${C.border}` }}>
+              {KNOWN_PEOPLE.map((p) => (
+                <button key={p.email} onClick={() => chooseWhoAmI(p.email)} aria-pressed={whoAmI === p.email}
+                  className="rounded-full px-3.5 py-1.5 text-sm font-medium"
+                  style={{ background: whoAmI === p.email ? C.amber : "transparent", color: whoAmI === p.email ? "#1A1305" : C.inkMuted }}>
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          )}
           <button onClick={() => setHistoryOpen(true)} aria-label="Historique Netflix" className="rounded-full flex items-center justify-center" style={{ background: C.bgCard, width: 36, height: 36 }}>
             <span aria-hidden="true" style={{ color: "#E50914", fontWeight: 800, fontSize: 17, fontFamily: "'Inter', sans-serif", lineHeight: 1 }}>N</span>
           </button>

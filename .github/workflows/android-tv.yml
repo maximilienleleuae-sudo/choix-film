@@ -1,0 +1,69 @@
+# Construit l'APK Android TV de « Quoi regarder » et le publie sur le site :
+#   https://choix-film.pages.dev/tv/app.apk  (accessible sans connexion depuis la maison)
+# Se lance tout seul quand android-tv/ change, ou à la main (onglet Actions → Run workflow).
+name: APK Android TV
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android-tv/**"
+      - ".github/workflows/android-tv.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-tv
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      # Clé de signature facultative (secrets TV_KEYSTORE_B64 + TV_KEYSTORE_PASSWORD). Sans elle,
+      # l'APK est signé avec une clé de debug jetable : il faudra désinstaller avant une mise à jour.
+      - name: Clé de signature
+        env:
+          KS_B64: ${{ secrets.TV_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/tv.jks"
+            echo "TV_KEYSTORE_PATH=$RUNNER_TEMP/tv.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        working-directory: android-tv
+        env:
+          TV_KEYSTORE_PASSWORD: ${{ secrets.TV_KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quoi-regarder-tv
+          path: android-tv/app/build/outputs/apk/release/*.apk
+
+      - name: Publier sur le site (tv/app.apk)
+        run: |
+          mkdir -p tv
+          cp android-tv/app/build/outputs/apk/release/app-release.apk tv/app.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add tv/app.apk
+          git commit -m "APK Android TV (build ${{ github.run_number }})"
+          git pull --rebase
+          git push

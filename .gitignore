@@ -25,3 +25,9 @@ royal-smoke-0062/
 iptv-credentials.local.json
 # Identifiants du script Home Assistant (jamais sur GitHub)
 pour-home-assistant/iptv_sync.config.json
+
+# Build Android TV (fait par GitHub Actions)
+android-tv/.gradle/
+android-tv/build/
+android-tv/app/build/
+android-tv/local.properties
