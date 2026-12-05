@@ -361,7 +361,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-7";
+const APP_VERSION = "2026.12.05-8";
 
 function titleOf(item) { return item.title || item.name || "Sans titre"; }
 function genreIdsOf(item) {
@@ -3878,7 +3878,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                         <div className="flex gap-2 mb-3">
                           {iptvMatch && (
                             <button onClick={openIptv} className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#2E7D4F", color: "#fff" }}>
-                              <Icon name={playable && playerReady ? "play" : "tv"} size={14} color="#fff" fill={playable && playerReady ? "#fff" : "none"} /> {playable && playerReady ? "Regarder sur IPTV" : "Ouvrir Smarters"}
+                              <Icon name={playable && playerReady ? "play" : "tv"} size={14} color="#fff" fill={playable && playerReady ? "#fff" : "none"} /> {playable && playerReady ? "Regarder sur VLC" : "Ouvrir Smarters"}
                             </button>
                           )}
                           {onPrime && (
