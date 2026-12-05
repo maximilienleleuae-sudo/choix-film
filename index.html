@@ -1505,6 +1505,12 @@ function CeSoir() {
           return (b.popularity || 0) - (a.popularity || 0);
         });
       }
+      const hasFeedFilterForCount = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag || filters.certifications?.length;
+      // Mes listes / LoveMarcel : l'en-tête indique combien de titres restent après filtres.
+      if (isMyList) {
+        const loaded = (data.results || []).length;
+        setActiveFeed({ ...feed, description: hasFeedFilterForCount ? `${items.length} affiché${items.length > 1 ? "s" : ""} sur ${loaded} · filtres actifs` : `${loaded} titre${loaded > 1 ? "s" : ""} · filtres appliqués à toute la liste` });
+      }
       const hasFeedFilter = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag || filters.certifications?.length;
 
       setResultsPage(page);
@@ -3275,6 +3281,16 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                 <div key={g.id} className="mb-4">
                   <p className="text-xs font-mono tracking-widest mb-2" style={{ color: C.amberDim }}>{g.label.toUpperCase()}</p>
                   <div className="flex flex-col gap-1.5">
+                    {g.id === "plateformes" && lmCatalog && (
+                      <button onClick={() => { setFluxOpen(false); openLoveMarcel(); }} className="w-full text-left rounded-xl px-3.5 py-2.5 flex items-center gap-3"
+                        style={{ background: activeFeed?.id === "lovemarcel" ? "#E0487A" : C.bg, border: `1px solid ${C.border}`, color: activeFeed?.id === "lovemarcel" ? "#fff" : C.ink }}>
+                        <Icon name="heart" size={15} color={activeFeed?.id === "lovemarcel" ? "#fff" : "#E0487A"} />
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-sm font-medium truncate">LoveMarcel</span>
+                          <span className="block text-[11px] truncate" style={{ color: activeFeed?.id === "lovemarcel" ? "#ffffffbb" : C.inkMuted }}>Tout le catalogue, filtrable (version, étiquette, âge…)</span>
+                        </span>
+                      </button>
+                    )}
                     {list.map((f) => (
                       <button key={f.id} onClick={() => openFeed(f)} className="w-full text-left rounded-xl px-3.5 py-2.5 flex items-center gap-3"
                         style={{ background: activeFeed?.id === f.id ? C.amber : C.bg, border: `1px solid ${C.border}`, color: activeFeed?.id === f.id ? "#1A1305" : C.ink }}>
