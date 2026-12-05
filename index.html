@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-27";
+const APP_VERSION = "2026.12.05-28";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -387,11 +387,12 @@ const IS_TV_APP = IN_TV_APK || TV_SIMULATED;
 function tvSpatialMove(dir) {
   const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
   const cur = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
-  const overlays = [...document.querySelectorAll(".fixed.inset-0")];
-  const root = (cur && cur.closest(".fixed.inset-0")) || overlays[overlays.length - 1] || document.body;
+  const OVERLAY = ".fixed.inset-0, [data-fav-drawer]:not([style*='hidden'])";
+  const overlays = [...document.querySelectorAll(OVERLAY)];
+  const root = (cur && cur.closest(OVERLAY)) || overlays[overlays.length - 1] || document.body;
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
   const all = [...root.querySelectorAll(FOCUSABLE)].filter((el) => el !== cur && visible(el)
-    && (root !== document.body || !el.closest(".fixed.inset-0")));
+    && (root !== document.body || !el.closest(".fixed.inset-0, [data-fav-drawer]")));
   if (!cur) { const first = all[0]; if (first) { first.focus(); first.scrollIntoView({ block: "nearest", inline: "nearest" }); } return; }
   const a = cur.getBoundingClientRect();
   const ac = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
@@ -1589,6 +1590,15 @@ function CeSoir() {
   useEffect(() => {
     if (IS_TV_APP && !tvTrailer) document.querySelector("[data-tv-trailer]")?.focus();
   }, [tvTrailer]);
+  // TV : à l'ouverture de « Mes listes », la télécommande arrive sur la première liste ; à la
+  // fermeture, elle revient sur le bouton du haut.
+  const favWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (!IS_TV_APP) return;
+    if (favDrawerOpen) setTimeout(() => document.querySelector("[data-fav-drawer] [aria-pressed]")?.focus(), 80);
+    else if (favWasOpenRef.current) document.querySelector('[aria-label="Mes listes"]')?.focus();
+    favWasOpenRef.current = favDrawerOpen;
+  }, [favDrawerOpen]);
   const surpriseWasOpenRef = useRef(false);
   useEffect(() => {
     if (!IS_TV_APP) return;
@@ -3117,6 +3127,12 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             <span aria-hidden="true" style={{ color: "#E50914", fontWeight: 800, fontSize: 17, fontFamily: "'Inter', sans-serif", lineHeight: 1 }}>N</span>
           </button>
           {IS_TV_APP && (
+            <button onClick={() => setFavDrawerOpen((v) => !v)} aria-label="Mes listes" aria-expanded={favDrawerOpen}
+              className="rounded-full px-3 py-2 flex items-center gap-1.5 text-sm font-medium" style={{ background: C.bgCard, color: C.ink }}>
+              <Icon name="heart" size={16} color={C.amber} /> Mes listes
+            </button>
+          )}
+          {IS_TV_APP && (
             // TV : Surprends-moi rejoint les boutons du haut (le bouton flottant masquait les affiches).
             <button onClick={() => setSurpriseMenuOpen((v) => !v)} aria-label="Surprends-moi" aria-expanded={surpriseMenuOpen}
               className="rounded-full px-3 py-2 flex items-center gap-1.5 text-sm font-semibold" style={{ background: C.amber, color: "#1A1305" }}>
@@ -3651,8 +3667,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           return prev.length > 1 ? prev.filter((x) => x !== id) : prev; // toujours au moins une liste
         });
         return (
-          <div className="fixed left-0 right-0 bottom-0 rounded-t-2xl card-transition"
-            style={{ background: C.bgCard, borderTop: `1px solid ${C.border}`, transform: favDrawerOpen ? "translateY(0)" : "translateY(calc(100% - 52px))", maxHeight: "70vh" }}>
+          <div data-fav-drawer className="fixed left-0 right-0 bottom-0 rounded-t-2xl card-transition"
+            // TV : tiroir fermé = invisible et hors navigation (sinon la flèche bas y tombe après la
+            // grille) ; il s'ouvre depuis le bouton « Mes listes » du haut, en grand.
+            style={{ background: C.bgCard, borderTop: `1px solid ${C.border}`, transform: favDrawerOpen ? "translateY(0)" : "translateY(calc(100% - 52px))", maxHeight: IS_TV_APP ? "85vh" : "70vh",
+              ...(IS_TV_APP && !favDrawerOpen ? { visibility: "hidden" } : {}), ...(IS_TV_APP ? { zIndex: 45 } : {}) }}>
             <button onClick={() => setFavDrawerOpen((o) => !o)} className="w-full flex items-center justify-between px-5 py-3.5">
               <span className="text-sm font-medium truncate">Mes listes · {activeTab.label} ({activeTab.items.length})</span>
               <Icon name={favDrawerOpen ? "chevronDown" : "chevronUp"} size={18} color={C.inkMuted} />
