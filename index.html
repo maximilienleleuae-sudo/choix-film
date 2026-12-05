@@ -374,7 +374,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.05-25";
+const APP_VERSION = "2026.12.05-26";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -1592,6 +1592,15 @@ function CeSoir() {
   useEffect(() => {
     if (IS_TV_APP && !tvTrailer) document.querySelector("[data-tv-trailer]")?.focus();
   }, [tvTrailer]);
+  const surpriseWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (!IS_TV_APP) return;
+    if (surpriseMenuOpen) setTimeout(() => document.querySelector("[data-tv-surprise]")?.focus(), 50);
+    else if (surpriseWasOpenRef.current && (!document.activeElement || document.activeElement === document.body)) {
+      document.querySelector('[aria-label="Surprends-moi"]')?.focus();
+    }
+    surpriseWasOpenRef.current = surpriseMenuOpen;
+  }, [surpriseMenuOpen]);
 
   // Épisodes d'une série IPTV. Appli TV : lus en direct via le pont natif. Ailleurs (navigateur) :
   // le fournisseur refuse le navigateur et Cloudflare, donc on passe par Home Assistant — épisodes
@@ -1745,8 +1754,9 @@ function CeSoir() {
     (async () => {
       try {
         const last = (await storageGet("app-version"))?.value;
-        // Léger délai : laisse l'écran de démarrage disparaître pour que le message soit visible.
-        setTimeout(() => showToast(last && last !== APP_VERSION ? `Nouvelle version installée · ${APP_VERSION}` : `Version ${APP_VERSION}`), 800);
+        // Message seulement quand la version a changé depuis la dernière ouverture (le numéro reste
+        // visible dans Réglages). Léger délai : laisse l'écran de démarrage disparaître.
+        if (last && last !== APP_VERSION) setTimeout(() => showToast(`Nouvelle version installée · ${APP_VERSION}`), 800);
         storageSet("app-version", APP_VERSION);
       } catch {}
     })();
@@ -3109,6 +3119,13 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           <button onClick={() => setHistoryOpen(true)} aria-label="Historique Netflix" className="rounded-full flex items-center justify-center" style={{ background: C.bgCard, width: 36, height: 36 }}>
             <span aria-hidden="true" style={{ color: "#E50914", fontWeight: 800, fontSize: 17, fontFamily: "'Inter', sans-serif", lineHeight: 1 }}>N</span>
           </button>
+          {IS_TV_APP && (
+            // TV : Surprends-moi rejoint les boutons du haut (le bouton flottant masquait les affiches).
+            <button onClick={() => setSurpriseMenuOpen((v) => !v)} aria-label="Surprends-moi" aria-expanded={surpriseMenuOpen}
+              className="rounded-full px-3 py-2 flex items-center gap-1.5 text-sm font-semibold" style={{ background: C.amber, color: "#1A1305" }}>
+              <Icon name={resultsLoading ? "loader" : "shuffle"} size={16} /> Surprends-moi
+            </button>
+          )}
           <button onClick={openEpisodes} aria-label="Prochains épisodes" className="p-2 rounded-full" style={{ background: C.bgCard }}>
             <Icon name="calendar" color={C.inkMuted} />
           </button>
@@ -3519,6 +3536,22 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         )}
       </main>
 
+      {IS_TV_APP && surpriseMenuOpen && (
+        <div className="fixed z-40 rounded-2xl p-2 shadow-lg flex flex-col gap-1" style={{ top: 76, right: 20, minWidth: 280, background: C.bgCard, border: `1px solid ${C.border}` }}>
+          {getSurpriseStrategies().map((s, i) => (
+            <button key={s.key} data-tv-surprise={i === 0 ? "" : undefined} onClick={() => { setSurpriseMenuOpen(false); runSurpriseStrategy(s.key); }}
+              disabled={resultsLoading || !s.eligible}
+              className="w-full rounded-xl px-3 py-2.5 flex items-center gap-3 text-left text-sm" style={{ background: C.bg, opacity: !s.eligible ? 0.4 : 1, color: C.ink }}>
+              <Icon name={s.icon} size={16} color={C.amber} fill={s.icon === "star" ? C.amber : "none"} /> {s.label}
+            </button>
+          ))}
+          <button onClick={() => { setSurpriseMenuOpen(false); setSurpriseInfoOpen(true); }} className="w-full rounded-xl px-3 py-2 flex items-center gap-3 text-left text-xs" style={{ color: C.inkMuted }}>
+            <Icon name="info" size={14} color={C.inkMuted} /> Comment ça marche ?
+          </button>
+        </div>
+      )}
+
+      {!IS_TV_APP && (
       <div className="fixed left-1/2 flex items-center gap-2" style={{ bottom: 84, transform: "translateX(-50%)" }}>
         {!surpriseMenuOpen && (
           <>
@@ -3548,6 +3581,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           </div>
         )}
       </div>
+      )}
 
       {surpriseInfoOpen && (
         <div className="fixed inset-0 z-50 flex items-end" style={{ background: "#000000a0" }} onClick={() => setSurpriseInfoOpen(false)}>
