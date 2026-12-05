@@ -1,0 +1,328 @@
+{
+  "name": "IPTV → catalogue Quoi regarder",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "t",
+      "name": "Chaque nuit à 4h30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "server",
+              "value": "http://NOUVELLE-ADRESSE:PORT",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "srv",
+      "name": "Serveur IPTV",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "notes": "Adresse du serveur Xtream, avec http:// et le port, sans /player_api.php. Identifiant et mot de passe : credential « IPTV Xtream »."
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Serveur IPTV').first().json.server.replace(/\\/+$/, '') }}/player_api.php",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "action",
+              "value": "get_vod_streams"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "IPTVSmarters"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "Films IPTV",
+      "name": "Films IPTV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "",
+          "name": "IPTV Xtream"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Serveur IPTV').first().json.server.replace(/\\/+$/, '') }}/player_api.php",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "action",
+              "value": "get_series"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "IPTVSmarters"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "Séries IPTV",
+      "name": "Séries IPTV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "",
+          "name": "IPTV Xtream"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Construit flux/iptv-catalog.json (même format que scripts/iptv-sync.js) à partir des deux\n// réponses Xtream : films (get_vod_streams) et séries (get_series).\nconst vod = $('Films IPTV').all().map((i) => i.json);\nconst series = $('Séries IPTV').all().map((i) => i.json);\n// Selon la version de n8n, un tableau JSON arrive soit en un item par entrée, soit en un seul item.\nconst flat = (arr) => (arr.length === 1 && Array.isArray(arr[0]) ? arr[0] : arr);\nconst movies = flat(vod).filter((v) => v && v.name).map((v) => ({ name: v.name, stream_id: v.stream_id }));\nconst shows = flat(series).filter((s) => s && s.name).map((s) => ({ name: s.name, series_id: s.series_id }));\n// Garde-fou : réponse vide ou identifiants refusés -> on ne remplace pas le catalogue publié.\nif (movies.length < 1000) throw new Error(`Catalogue IPTV anormalement petit (${movies.length} films) : rien n'est publié. Identifiants ou adresse du serveur à vérifier.`);\nconst catalog = { updated: new Date().toISOString().slice(0, 10), movies, series: shows };\nreturn [{ json: {\n  content: JSON.stringify(catalog),\n  listsJson: JSON.stringify({ movies, series: shows }),\n  summary: `${movies.length} films, ${shows.length} séries`,\n} }];\n"
+      },
+      "id": "b",
+      "name": "Construire le catalogue IPTV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/maximilienleleuae-sudo/choix-film/main/flux/iptv-catalog.json",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "r",
+      "name": "Lire le catalogue publié",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ne publie que si les listes ont changé (la date seule ne déclenche pas de commit).\nconst built = $('Construire le catalogue IPTV').first().json;\nlet previous = null;\ntry {\n  const raw = $input.first().json;\n  const cur = typeof raw.data === 'string' ? JSON.parse(raw.data) : raw;\n  if (cur && Array.isArray(cur.movies)) previous = JSON.stringify({ movies: cur.movies, series: cur.series || [] });\n} catch (e) { previous = null; }\nif (previous === built.listsJson) return [];\nreturn [{ json: { content: built.content, summary: built.summary } }];\n"
+      },
+      "id": "c",
+      "name": "A changé ?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "accessToken",
+        "resource": "file",
+        "operation": "edit",
+        "owner": "maximilienleleuae-sudo",
+        "repository": "choix-film",
+        "filePath": "flux/iptv-catalog.json",
+        "fileContent": "={{ $json.content }}",
+        "commitMessage": "=Maj catalogue IPTV ({{ $json.summary }})"
+      },
+      "id": "p",
+      "name": "Publier sur GitHub",
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "",
+          "name": "GitHub choix-film ML AE"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://royal-smoke-0062.maximilien-leleu-ae.workers.dev/shared/sync-status",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ source: 'iptv', summary: $json.summary || ($json.catalog ? $json.catalog.matched + '/' + $json.catalog.total + ' titres rapprochés' : '') }) }}",
+        "options": {}
+      },
+      "id": "sync-iptv",
+      "name": "Signaler la réussite",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        220
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Worker sync"
+        }
+      },
+      "notes": "Battement de cœur : l'app affiche une alerte si aucune réussite n'arrive pendant 30 h.",
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Chaque nuit à 4h30": {
+      "main": [
+        [
+          {
+            "node": "Serveur IPTV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Serveur IPTV": {
+      "main": [
+        [
+          {
+            "node": "Films IPTV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Films IPTV": {
+      "main": [
+        [
+          {
+            "node": "Séries IPTV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Séries IPTV": {
+      "main": [
+        [
+          {
+            "node": "Construire le catalogue IPTV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Construire le catalogue IPTV": {
+      "main": [
+        [
+          {
+            "node": "Lire le catalogue publié",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Signaler la réussite",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire le catalogue publié": {
+      "main": [
+        [
+          {
+            "node": "A changé ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A changé ?": {
+      "main": [
+        [
+          {
+            "node": "Publier sur GitHub",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris"
+  },
+  "pinData": {}
+}

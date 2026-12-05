@@ -100,6 +100,34 @@
           "name": "GitHub choix-film"
         }
       }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://royal-smoke-0062.maximilien-leleu-ae.workers.dev/shared/sync-status",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ source: 'lovemarcel', summary: $json.summary || ($json.catalog ? $json.catalog.matched + '/' + $json.catalog.total + ' titres rapprochés' : '') }) }}",
+        "options": {}
+      },
+      "id": "sync-lovemarcel",
+      "name": "Signaler la réussite",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        220
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Worker sync"
+        }
+      },
+      "notes": "Battement de cœur : l'app affiche une alerte si aucune réussite n'arrive pendant 30 h.",
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -119,6 +147,11 @@
         [
           {
             "node": "Lire le catalogue publié",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Signaler la réussite",
             "type": "main",
             "index": 0
           }

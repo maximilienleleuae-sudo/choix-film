@@ -574,6 +574,9 @@ function CeSoir() {
   // "movie-123" / "tv-456" -> entrée du catalogue (avec l'URL de la fiche LoveMarcel).
   const [lmCatalog, setLmCatalog] = useState(null);
   const [lmUnmatchedOpen, setLmUnmatchedOpen] = useState(false);
+  // État des mises à jour automatiques (workflows n8n IPTV / LoveMarcel), lu sur le Worker.
+  const [syncStatus, setSyncStatus] = useState(null);
+  const [syncAlertDismissed, setSyncAlertDismissed] = useState(false);
   const [iptvMatchForDetail, setIptvMatchForDetail] = useState(null);
   const [iptvOnly, setIptvOnly] = useState(false);
   const lmIndex = useMemo(() => {
@@ -1329,6 +1332,18 @@ function CeSoir() {
       } catch { /* pas de catalogue IPTV : pas grave, badge simplement absent */ }
     })();
   }, []);
+
+  // Chaque exécution réussie d'un workflow n8n envoie un « battement » au Worker. Au-delà de 30 h
+  // sans battement (les workflows tournent chaque nuit), la source est considérée en panne :
+  // bandeau d'alerte en haut de l'app (+ notification push par le cron du Worker).
+  useEffect(() => {
+    sharedFetch("/sync-status").then((d) => { if (d && typeof d === "object" && !d.error) setSyncStatus(d); }).catch(() => {});
+  }, []);
+  const SYNC_LABELS = { iptv: "IPTV", lovemarcel: "LoveMarcel" };
+  const staleSyncs = Object.entries(syncStatus || {})
+    .map(([source, st]) => ({ source, label: SYNC_LABELS[source] || source, at: st?.at, hours: st?.at ? (Date.now() - st.at) / 3600000 : null }))
+    .filter((x) => x.hours !== null && x.hours > 30);
+  const formatSince = (hours) => (hours >= 48 ? `${Math.floor(hours / 24)} jours` : hours < 1 ? "moins d'1 h" : `${Math.round(hours)} h`);
 
   useEffect(() => {
     (async () => {
@@ -2656,6 +2671,24 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         </div>
       </header>
 
+      {staleSyncs.length > 0 && !syncAlertDismissed && (
+        <div className="mx-5 mt-3 rounded-xl px-3.5 py-3 flex items-start gap-3" role="alert" style={{ background: "#3A1E1E", border: `1px solid ${C.danger}` }}>
+          <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>⚠️</span>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium" style={{ color: C.ink }}>Mise à jour automatique en panne</p>
+            {staleSyncs.map((x) => (
+              <p key={x.source} className="text-xs mt-0.5" style={{ color: C.ink }}>
+                Catalogue {x.label} non mis à jour depuis {formatSince(x.hours)} (dernier succès le {new Date(x.at).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}).
+              </p>
+            ))}
+            <p className="text-[11px] mt-1" style={{ color: C.inkMuted }}>
+              Vérifie dans n8n l'exécution du workflow : adresse du serveur ou identifiants{staleSyncs.some((x) => x.source === "iptv") ? " IPTV (credential « IPTV Xtream », nœud « Serveur IPTV »)" : ""} probablement à mettre à jour.
+            </p>
+          </div>
+          <button onClick={() => setSyncAlertDismissed(true)} aria-label="Masquer l'alerte" className="p-1 shrink-0"><Icon name="x" size={15} color={C.inkMuted} /></button>
+        </div>
+      )}
+
       {showInstallBanner && (
         <div className="mx-5 mt-4 rounded-xl px-4 py-3 flex items-center gap-3" style={{ background: C.bgCard, border: `1px solid ${C.border}` }}>
           <div className="p-2 rounded-full shrink-0" style={{ background: `${C.amber}22` }}>
@@ -3415,6 +3448,20 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               </>
             )}
 
+            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>MISES À JOUR AUTOMATIQUES</label>
+            <div className="mb-4">
+              {(!syncStatus || !Object.keys(syncStatus).length) && <p className="text-xs" style={{ color: C.inkMuted }}>Aucune mise à jour automatique n'a encore été signalée par n8n.</p>}
+              {Object.entries(syncStatus || {}).map(([source, st]) => {
+                const hours = (Date.now() - st.at) / 3600000;
+                const ok = hours <= 30;
+                return (
+                  <p key={source} className="text-xs mb-1" style={{ color: ok ? C.teal : C.danger }}>
+                    {ok ? "✓" : "⚠️"} {SYNC_LABELS[source] || source} : dernier succès il y a {formatSince(hours)}{st.summary ? ` · ${st.summary}` : ""}
+                  </p>
+                );
+              })}
+            </div>
+
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>BANDES-ANNONCES</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
               VOST : bande-annonce sous-titrée si elle existe, sinon version originale avec sous-titres français YouTube (quand la vidéo en a), sinon VF.
@@ -3707,6 +3754,20 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                         </div>
                       </div>
                     )}
+                    {(() => {
+                      // Prime Video n'offre pas de lien direct vers un titre (pas d'identifiant Amazon
+                      // disponible) : on ouvre sa recherche, que l'app Prime Video intercepte sur Android.
+                      // Bouton affiché seulement si le titre y est : Prime Video ou une de ses chaînes
+                      // selon TMDB, ou présent dans le catalogue LoveMarcel (regardé via Prime).
+                      const onPrime = watchProviders.some((p) => /amazon|prime video/i.test(p.provider_name)) || lmIndex.has(detailKey);
+                      if (!onPrime) return null;
+                      return (
+                        <a href={`https://www.primevideo.com/search/ref=atv_nb_sug?ie=UTF8&phrase=${encodeURIComponent(title)}`} target="_blank" rel="noopener noreferrer"
+                          className="w-full mb-3 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#0F79AF", color: "#fff" }}>
+                          <Icon name="play" size={14} color="#fff" fill="#fff" /> Chercher sur Prime Video
+                        </a>
+                      );
+                    })()}
                     <p className="text-sm leading-snug mb-4" style={{ color: C.inkMuted }}>{d.overview || "Synopsis non disponible."}</p>
                     {(() => {
                       // Films : le job "Director" de l'équipe technique. Séries : pas de réalisateur au

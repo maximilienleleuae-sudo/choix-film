@@ -1,0 +1,7 @@
+﻿{
+  "server": "http://1.fr2fr.top:8080",
+  "username": "IDENTIFIANT_IPTV",
+  "password": "MOT_DE_PASSE_IPTV",
+  "github_token": "JETON_GITHUB_choix-film",
+  "sync_token": "MOT_DE_PASSE_PARTAGE_SYNC_TOKEN"
+}

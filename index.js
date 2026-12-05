@@ -124,6 +124,13 @@ async function notifyOthers(env, exceptEmail, payloadObj) {
   }
 }
 
+// Mises à jour automatiques suivies (voir /shared/sync-status) : libellé affiché + délai au-delà
+// duquel on considère la source en panne (les workflows tournent une fois par nuit).
+const SYNC_SOURCES = {
+  iptv: { label: "IPTV", staleHours: 30 },
+  lovemarcel: { label: "LoveMarcel", staleHours: 30 },
+};
+
 export default {
   async fetch(request, env, ctx) {
     // Pré-vol CORS (nécessaire pour que le navigateur autorise l'appel depuis Cloudflare Pages)
@@ -215,6 +222,28 @@ export default {
           if (KNOWN_EMAILS.includes(email)) await env.CE_SOIR_KV.delete(`push-sub:${email}`);
           return new Response(JSON.stringify({ ok: true }), { headers: jsonHeaders });
         }
+        // Suivi des mises à jour automatiques (workflows n8n IPTV et LoveMarcel). Chaque exécution
+        // réussie envoie un « battement » ; l'app et le cron du soir préviennent si l'un d'eux n'est
+        // plus arrivé depuis trop longtemps (adresse ou identifiants KO, n8n arrêté…).
+        // Écriture protégée par un secret partagé (wrangler secret put SYNC_TOKEN), lecture libre.
+        if (url.pathname === "/shared/sync-status" && request.method === "POST") {
+          if (!env.SYNC_TOKEN || request.headers.get("X-Sync-Token") !== env.SYNC_TOKEN) {
+            return new Response(JSON.stringify({ error: "Non autorisé" }), { status: 401, headers: jsonHeaders });
+          }
+          const { source, summary } = await request.json();
+          if (!SYNC_SOURCES[source]) return new Response(JSON.stringify({ error: "Source inconnue" }), { status: 400, headers: jsonHeaders });
+          await env.CE_SOIR_KV.put(`sync:${source}`, JSON.stringify({ at: Date.now(), summary: String(summary || "").slice(0, 200) }));
+          return new Response(JSON.stringify({ ok: true }), { headers: jsonHeaders });
+        }
+        if (url.pathname === "/shared/sync-status" && request.method === "GET") {
+          const out = {};
+          for (const source of Object.keys(SYNC_SOURCES)) {
+            const raw = await env.CE_SOIR_KV.get(`sync:${source}`);
+            if (raw) out[source] = JSON.parse(raw);
+          }
+          return new Response(JSON.stringify(out), { headers: jsonHeaders });
+        }
+
         // Prochains épisodes : l'app envoie, par personne, la liste des séries suivies avec la date
         // du prochain épisode (déjà calculée côté app depuis TMDB). Le cron du soir n'a donc aucun
         // appel TMDB à faire : il compare juste ces dates à la date du jour.
@@ -515,7 +544,32 @@ export default {
       } catch (err) { /* une série ou une personne en échec ne bloque pas le reste du cron */ }
     }
 
-    // 2) Rappel du soir habituel.
+    // 2) Mise à jour automatique en panne (IPTV, LoveMarcel) : une notif par jour tant que ça dure.
+    try {
+      const ko = [];
+      for (const [source, conf] of Object.entries(SYNC_SOURCES)) {
+        const raw = await env.CE_SOIR_KV.get(`sync:${source}`);
+        if (!raw) continue; // source jamais branchée : rien à signaler
+        const hours = (Date.now() - JSON.parse(raw).at) / 3600000;
+        if (hours > conf.staleHours) ko.push(`${conf.label} (${Math.floor(hours / 24) >= 1 ? `${Math.floor(hours / 24)} j` : `${Math.round(hours)} h`})`);
+      }
+      if (ko.length && !(await env.CE_SOIR_KV.get(`sync-alert:${today}`))) {
+        for (const email of KNOWN_EMAILS) {
+          const subRaw = await env.CE_SOIR_KV.get(`push-sub:${email}`);
+          if (!subRaw) continue;
+          const status = await sendWebPush(JSON.parse(subRaw), {
+            title: "⚠️ Mise à jour en panne",
+            body: `Catalogue non mis à jour : ${ko.join(", ")}. Vérifie l'adresse ou les identifiants dans n8n.`,
+            icon: "./icon-192.png",
+            url: "./",
+          }, env);
+          if (status === 404 || status === 410) await env.CE_SOIR_KV.delete(`push-sub:${email}`);
+        }
+        await env.CE_SOIR_KV.put(`sync-alert:${today}`, "1", { expirationTtl: 3 * 24 * 3600 });
+      }
+    } catch (err) { /* ne bloque jamais le reste du cron */ }
+
+    // 3) Rappel du soir habituel.
     const SKIP_IF_SEEN_WITHIN_MS = 3 * 60 * 60 * 1000;
     for (const email of KNOWN_EMAILS) {
       const subRaw = await env.CE_SOIR_KV.get(`push-sub:${email}`);

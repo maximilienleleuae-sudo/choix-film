@@ -1,0 +1,15 @@
+# --- À ajouter dans configuration.yaml ---------------------------------------------------
+# Lance le script en arrière-plan (il dure 1 à 3 min, plus que la limite de 60 s de shell_command).
+shell_command:
+  iptv_sync: "nohup python3 /config/scripts/iptv_sync/iptv_sync.py > /dev/null 2>&1 &"
+
+# --- Automatisation (à coller dans automations.yaml, ou à recréer dans l'interface) ------
+# - id: quoi_regarder_iptv_sync
+#   alias: "Quoi regarder : mise à jour du catalogue IPTV"
+#   description: "Chaque nuit à 4h30 : catalogue IPTV publié sur GitHub pour l'app Quoi regarder."
+#   triggers:
+#     - trigger: time
+#       at: "04:30:00"
+#   actions:
+#     - action: shell_command.iptv_sync
+#   mode: single
