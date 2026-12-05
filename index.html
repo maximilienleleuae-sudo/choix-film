@@ -340,6 +340,10 @@ function momentOfDay() {
   if (h >= 18 && h < 23) return "Ce soir";
   return "Cette nuit";
 }
+// Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
+// Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
+const APP_VERSION = "2026.12.05-3";
+
 function titleOf(item) { return item.title || item.name || "Sans titre"; }
 function genreIdsOf(item) {
   if (Array.isArray(item.genre_ids)) return item.genre_ids;
@@ -577,6 +581,9 @@ function CeSoir() {
   // État des mises à jour automatiques (workflows n8n IPTV / LoveMarcel), lu sur le Worker.
   const [syncStatus, setSyncStatus] = useState(null);
   const [syncAlertDismissed, setSyncAlertDismissed] = useState(false);
+  // Version plus récente détectée en ligne (l'app installée peut rester sur l'ancienne tant qu'on
+  // ne la recharge pas) : bandeau « Recharger ».
+  const [newerVersion, setNewerVersion] = useState(null);
   const [iptvMatchForDetail, setIptvMatchForDetail] = useState(null);
   const [iptvOnly, setIptvOnly] = useState(false);
   const lmIndex = useMemo(() => {
@@ -1331,6 +1338,31 @@ function CeSoir() {
         if (data && (Array.isArray(data.movies) || Array.isArray(data.series))) setIptvCatalog(data);
       } catch { /* pas de catalogue IPTV : pas grave, badge simplement absent */ }
     })();
+  }, []);
+
+  // Version : petit message à chaque ouverture (« Nouvelle version installée » si elle a changé
+  // depuis la dernière fois), puis vérification qu'aucune version plus récente n'est en ligne —
+  // au démarrage et à chaque retour sur l'app (une PWA mise en arrière-plan n'est pas rechargée).
+  useEffect(() => {
+    (async () => {
+      try {
+        const last = (await storageGet("app-version"))?.value;
+        // Léger délai : laisse l'écran de démarrage disparaître pour que le message soit visible.
+        setTimeout(() => showToast(last && last !== APP_VERSION ? `Nouvelle version installée · ${APP_VERSION}` : `Version ${APP_VERSION}`), 800);
+        storageSet("app-version", APP_VERSION);
+      } catch {}
+    })();
+    const check = async () => {
+      try {
+        const html = await fetch(`./index.html?v=${Date.now()}`, { cache: "no-store" }).then((r) => r.text());
+        const online = (html.match(/const APP_VERSION = "([^"]+)"/) || [])[1];
+        if (online && online !== APP_VERSION) setNewerVersion(online);
+      } catch {}
+    };
+    check();
+    const onVisible = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
 
   // Chaque exécution réussie d'un workflow n8n envoie un « battement » au Worker. Au-delà de 30 h
@@ -2671,6 +2703,13 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         </div>
       </header>
 
+      {newerVersion && (
+        <button onClick={() => window.location.reload()} className="mx-5 mt-3 rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-left" style={{ background: `${C.amber}22`, border: `1px solid ${C.amber}` }}>
+          <Icon name="download" size={15} color={C.amber} />
+          <span className="flex-1 text-xs" style={{ color: C.ink }}>Nouvelle version disponible ({newerVersion}) · <strong>toucher pour recharger</strong></span>
+        </button>
+      )}
+
       {staleSyncs.length > 0 && !syncAlertDismissed && (
         <div className="mx-5 mt-3 rounded-xl px-3.5 py-3 flex items-start gap-3" role="alert" style={{ background: "#3A1E1E", border: `1px solid ${C.danger}` }}>
           <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>⚠️</span>
@@ -3485,6 +3524,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               style={{ background: includeAdult ? C.danger : C.bg, color: includeAdult ? "#fff" : C.ink, border: `1px solid ${C.border}` }}>
               {includeAdult ? "Contenu adulte activé — désactiver" : "Activer le contenu adulte"}
             </button>
+
+            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>VERSION DE L'APP</label>
+            <p className="text-xs mb-4" style={{ color: C.ink }}>
+              {APP_VERSION}{newerVersion ? <span style={{ color: C.amber }}> · version {newerVersion} en ligne, ferme et rouvre l'app</span> : <span style={{ color: C.teal }}> · à jour</span>}
+            </p>
 
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>CONNEXION TMDB</label>
             <p className="text-xs mb-1" style={{ color: C.inkMuted }}>La clé TMDB est gérée côté serveur (Worker Cloudflare) — rien à saisir ici.</p>
