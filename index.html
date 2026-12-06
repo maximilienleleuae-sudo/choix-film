@@ -382,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-8";
+const APP_VERSION = "2026.12.06-9";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -755,7 +755,7 @@ function CeSoir() {
   });
   const primeAvailRef = useRef(primeAvail);
   primeAvailRef.current = primeAvail;
-  const [primeLink, setPrimeLink] = useState(null); // { key, url } : fiche Prime Video du titre ouvert (TV)
+  const [primeLink, setPrimeLink] = useState(null); // { key, url, netflix } : fiches Prime Video / Netflix du titre ouvert
   const lmIndex = useMemo(() => {
     const m = new Map();
     for (const it of lmCatalog?.items || []) if (it.tmdb_id) m.set(`${it.media_type}-${it.tmdb_id}`, it);
@@ -1682,18 +1682,20 @@ function CeSoir() {
     return () => { cancelled = true; };
   }, [favDrawerOpen, favDrawerTabs, favorites, sharedFavorites, seenItems, likedItems, dislikedItems]);
 
-  // Appli TV : lien direct vers la fiche Prime Video (via JustWatch, côté Worker) pour les titres
-  // disponibles sur Prime ou LoveMarcel.
+  // Liens directs vers la fiche du titre sur Prime Video / Netflix (via JustWatch, côté Worker),
+  // pour les titres disponibles sur ces plateformes (ou LoveMarcel, regardé via Prime).
   useEffect(() => {
-    if (!IS_TV_APP || !detailItem || !detailData || detailData.error) return;
+    if (!detailItem || !detailData || detailData.error) return;
     const key = `${detailItem.media_type}-${detailData.id}`;
     const providers = detailData["watch/providers"]?.results?.FR?.flatrate || [];
     const onPrime = providers.some((p) => /amazon|prime video/i.test(p.provider_name)) || lmIndex.has(key);
-    if (!onPrime || primeLink?.key === key) return;
+    const onNetflix = providers.some((p) => /netflix/i.test(p.provider_name));
+    if ((!onPrime && !onNetflix) || primeLink?.key === key) return;
     const title = detailData.title || detailData.name || "";
     const q = new URLSearchParams({ tmdb_id: String(detailData.id), type: detailItem.media_type === "tv" ? "tv" : "movie", title });
-    fetch(`${WORKER_URL}/prime-link?${q.toString()}`).then((r) => r.json())
-      .then((j) => setPrimeLink({ key, url: j?.url || null })).catch(() => setPrimeLink({ key, url: null }));
+    fetch(`${WORKER_URL}/stream-links?${q.toString()}`).then((r) => r.json())
+      .then((j) => setPrimeLink({ key, url: j?.prime || null, netflix: j?.netflix || null }))
+      .catch(() => setPrimeLink({ key, url: null, netflix: null }));
   }, [detailItem, detailData]);
 
   // Appli TV : à l'ouverture d'une fiche, la télécommande arrive sur le bouton principal
@@ -4547,6 +4549,15 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       // Bouton affiché seulement si le titre y est : Prime Video ou une de ses chaînes
                       // selon TMDB, ou présent dans le catalogue LoveMarcel (regardé via Prime).
                       const onPrime = watchProviders.some((p) => /amazon|prime video/i.test(p.provider_name)) || lmIndex.has(detailKey);
+                      const onNetflix = watchProviders.some((p) => /netflix/i.test(p.provider_name));
+                      const netflixUrl = primeLink?.key === detailKey ? primeLink.netflix : null;
+                      const openNetflix = () => {
+                        if (hasTvBridge() && typeof window.QuoiRegarderTV.openNetflix === "function") { window.QuoiRegarderTV.openNetflix(netflixUrl || "", title); return; }
+                        showToast(`Netflix : cherche « ${title} »`);
+                        window.location.href = netflixUrl
+                          ? `intent://${netflixUrl.replace(/^https:\/\//, "")}#Intent;scheme=https;package=com.netflix.ninja;end`
+                          : "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LEANBACK_LAUNCHER;package=com.netflix.ninja;end";
+                      };
                       // « Smarters Pro - Mobile » (Play Store, com.smarters.smarterspro) : pas de lien vers
                       // un titre précis. On copie le titre (à coller dans sa recherche) puis on demande à
                       // Android d'ouvrir l'app. Si Android refuse (app non ouvrable depuis un lien), Chrome
@@ -4594,7 +4605,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       const showTrailerBtn = IS_TV_APP && trailer;
                       const epPanel = playableSeries && tvEpisodes?.seriesId === playableSeries.series_id ? tvEpisodes : null;
                       const curSeason = epPanel?.status === "ready" ? epPanel.seasons.find((x) => x.num === epPanel.season) || epPanel.seasons[0] : null;
-                      if (!onPrime && !iptvMatch && !playableSeries && !showTrailerBtn) return null;
+                      if (!onPrime && !onNetflix && !iptvMatch && !playableSeries && !showTrailerBtn) return null;
                       return (
                         <>
                         <div className="flex gap-2 mb-3">
@@ -4630,8 +4641,19 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                               <Icon name="play" size={14} color="#fff" fill="#fff" /> Prime Video
                             </button>
                           )}
+                          {onNetflix && IS_TV_APP && (
+                            <button onClick={openNetflix} className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#E50914", color: "#fff" }}>
+                              <Icon name="play" size={14} color="#fff" fill="#fff" /> Netflix
+                            </button>
+                          )}
+                          {onNetflix && !IS_TV_APP && (
+                            <a href={netflixUrl || `https://www.netflix.com/search?q=${encodeURIComponent(title)}`} target="_blank" rel="noopener noreferrer"
+                              className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#E50914", color: "#fff" }}>
+                              <Icon name="play" size={14} color="#fff" fill="#fff" /> Netflix
+                            </a>
+                          )}
                           {onPrime && !IS_TV_APP && (
-                            <a href={`https://www.primevideo.com/search/ref=atv_nb_sug?ie=UTF8&phrase=${encodeURIComponent(title)}`} target="_blank" rel="noopener noreferrer"
+                            <a href={(primeLink?.key === detailKey && primeLink.url) || `https://www.primevideo.com/search/ref=atv_nb_sug?ie=UTF8&phrase=${encodeURIComponent(title)}`} target="_blank" rel="noopener noreferrer"
                               className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#0F79AF", color: "#fff" }}>
                               <Icon name="play" size={14} color="#fff" fill="#fff" /> {iptvMatch ? "Prime Video" : "Chercher sur Prime Video"}
                             </a>

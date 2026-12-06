@@ -169,6 +169,16 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> launchPrime(url, title));
         }
 
+        /**
+         * Netflix : fiche du titre (lien JustWatch « netflix.com/title/… ») dans l'appli Netflix,
+         * sinon simple ouverture de l'appli.
+         */
+        @JavascriptInterface
+        public void openNetflix(final String url, final String title) {
+            if (!"choix-film.pages.dev".equals(currentHost)) return;
+            runOnUiThread(() -> launchNetflix(url, title));
+        }
+
         /** mode : "player" (lecteur VLC direct), "start" (VLC choisit), "notype" (sans type MIME). */
         @JavascriptInterface
         public void playInVlcMode(final String id, final String url, final String title, final String positionMs, final String mode) {
@@ -241,6 +251,27 @@ public class MainActivity extends Activity {
             }
         }
         Toast.makeText(this, "Prime Video n'est pas installé", Toast.LENGTH_LONG).show();
+    }
+
+    // Appli Netflix : version TV, puis version téléphone.
+    private static final String[] NETFLIX_PACKAGES = { "com.netflix.ninja", "com.netflix.mediaclient" };
+
+    private void launchNetflix(String url, String title) {
+        for (String pkg : NETFLIX_PACKAGES) {
+            if (url != null && url.startsWith("https://")) {
+                Intent v = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                v.setPackage(pkg);
+                v.putExtra("source", "30"); // demandé par l'appli Netflix TV pour les liens externes
+                if (tryStart(v)) return;
+            }
+            Intent l = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+            if (l == null) l = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (l != null && tryStart(l)) {
+                if (title != null && !title.isEmpty()) Toast.makeText(this, "Cherche « " + title + " » dans Netflix", Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        Toast.makeText(this, "Netflix n'est pas installé", Toast.LENGTH_LONG).show();
     }
 
     private void launchVlc(String id, String url, String title, String positionMs, String mode) {
