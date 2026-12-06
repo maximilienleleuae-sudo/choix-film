@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-23";
+const APP_VERSION = "2026.12.06-24";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -1619,7 +1619,7 @@ function CeSoir() {
       const meta = { title: ctx.title || si.title || "", kind: ctx.kind, id: ctx.id, ext: ctx.ext || "mkv", expectedMs: ctx.expectedMs || 0,
         isLastEpisode: !!ctx.isLastEpisode, item: { id: si.id, media_type: si.media_type, title: si.title, poster_path: si.poster_path, release_date: si.release_date, first_air_date: si.first_air_date } };
       saveProgress(key, { pos: at, dur: total, done: false, meta });
-      showToast(`Reprise mémorisée vers ${formatMinutes(at)}`);
+      showToast("En cours : à reprendre dans « Reprendre »");
     }
   }
   function onPlayResult(key, pos, dur, info) {
@@ -4172,8 +4172,10 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             key, matchKey: v.meta.item?.id ? `${v.meta.item.media_type}-${v.meta.item.id}` : key,
             id: v.meta.item?.id, media_type: v.meta.item?.media_type, title: v.meta.title,
             poster: v.meta.item?.poster_path, year: (v.meta.item?.release_date || v.meta.item?.first_air_date || "").slice(0, 4),
-            note: `Reprendre vers ${formatMinutes(v.pos)}${v.dur ? ` / ${formatMinutes(v.dur)}` : ""}`, progress: v,
+            note: "en cours", progress: v,
           }));
+        // Titres commencés (film, ou série dont un épisode est en cours) : badge « En cours » ailleurs.
+        const inProgressKeys = new Set(resumeItems.map((r) => r.matchKey));
         const resumeTab = {
           id: "reprendre", label: "Reprendre", icon: "play", color: "#7EE0A6", dark: "#0A1B0D", items: resumeItems,
           onRemove: (key) => { saveProgress(key, null); showToast("Retiré de « Reprendre »"); }, removeLabel: "Oublier", removeIcon: "x",
@@ -4293,6 +4295,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                     <p className="font-mono text-[11px] flex items-center gap-1.5" style={{ color: C.inkMuted }}>
                       <span>{f.year || ""}{f.year && f.media_type ? " · " : ""}{f.media_type === "movie" ? "Film" : f.media_type === "tv" ? "Série" : ""}</span>
                       {f.note && <span style={{ color: "#7EE0A6" }}>· {f.note}</span>}
+                      {!f.note && f && typeof f === "object" && f.id && inProgressKeys.has(`${f.media_type}-${f.id}`) && (
+                        <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium" style={{ background: "#2A2210", border: `1px solid ${C.amber}`, color: C.amber }}>
+                          <Icon name="play" size={9} color={C.amber} fill={C.amber} /> En cours
+                        </span>
+                      )}
                       {f && typeof f === "object" && lmIndex.has(f.key) && (
                         <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium" style={{ background: "#3A1426", border: "1px solid #E0487A", color: "#FF9CC0" }}>
                           <Icon name="heart" size={9} color="#FF9CC0" /> LoveMarcel
@@ -5097,7 +5104,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                           {(iptvMatch || playableSeries) && (
                             <button data-tv-primary onClick={openIptv} className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#2E7D4F", color: "#fff" }}>
                               <Icon name={(playable || playableSeries) && playerReady ? "play" : "tv"} size={14} color="#fff" fill={(playable || playableSeries) && playerReady ? "#fff" : "none"} />
-                              {playable && playerReady ? `${canResume ? `Reprendre vers ${formatMinutes(movieProg.pos)}` : "Regarder sur VLC"}${iptvEntryLang(playable) ? ` · ${iptvEntryLang(playable)}` : ""}` : playableSeries && playerReady ? `Épisodes${iptvEntryLang(playableSeries) ? ` · ${iptvEntryLang(playableSeries)}` : ""}` : (playable || playableSeries) && IS_TV_APP ? "Identifiants IPTV manquants (Réglages)" : "Ouvrir Smarters"}
+                              {playable && playerReady ? `${canResume ? "Reprendre" : "Regarder sur VLC"}${iptvEntryLang(playable) ? ` · ${iptvEntryLang(playable)}` : ""}` : playableSeries && playerReady ? `Épisodes${iptvEntryLang(playableSeries) ? ` · ${iptvEntryLang(playableSeries)}` : ""}` : (playable || playableSeries) && IS_TV_APP ? "Identifiants IPTV manquants (Réglages)" : "Ouvrir Smarters"}
                             </button>
                           )}
                           {canResume && playerReady && (
@@ -5183,7 +5190,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                                           className="flex-1 min-w-0 rounded-lg px-3 py-2 text-left text-sm flex items-center gap-3" style={{ background: C.bgCard, color: done ? C.inkMuted : C.ink }}>
                                           <span className="font-mono text-xs shrink-0" style={{ color: C.amber }}>É{ep.n}</span>
                                           <span className="flex-1 truncate">{(ep.t || "").replace(/^.*?S\d+\s*E\d+\s*[-–:]?\s*/i, "") || `Épisode ${ep.n}`}</span>
-                                          {resumeAt > 0 && <span className="font-mono text-[11px] shrink-0" style={{ color: C.amber }}>▶ {formatMinutes(resumeAt)}</span>}
+                                          {resumeAt > 0 && <span className="font-mono text-[11px] shrink-0" style={{ color: C.amber }}>▶ en cours</span>}
                                           {done && <span className="text-xs shrink-0" style={{ color: C.teal }}>✓ vu</span>}
                                           {!done && !resumeAt && ep.d && <span className="font-mono text-[11px] shrink-0" style={{ color: C.inkMuted }}>{String(ep.d).replace(/^00:/, "")}</span>}
                                         </button>
