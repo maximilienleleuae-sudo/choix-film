@@ -28,6 +28,14 @@
   input:focus, button:focus, textarea:focus, select:focus { outline: 2px solid #E8A33D; outline-offset: 2px; }
   .card-transition { transition: transform 0.35s ease, opacity 0.35s ease; }
   .scrollbar-none::-webkit-scrollbar { display: none; }
+  /* Barres de défilement fines et sombres, dans les tons de l'app. */
+  * { scrollbar-width: thin; scrollbar-color: #3A3F55 transparent; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #3A3F55; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #E8A33D; }
+  ::-webkit-scrollbar-button { display: none; }
+  .scrollbar-none { scrollbar-width: none; }
   .animate-spin { animation: spin 1s linear infinite; }
   /* Appli TV (télécommande) : élément sélectionné très visible. */
   .tv :focus { outline: 4px solid #E8A33D !important; outline-offset: 3px; }
@@ -374,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-7";
+const APP_VERSION = "2026.12.06-8";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
