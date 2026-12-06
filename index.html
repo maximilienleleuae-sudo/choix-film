@@ -384,7 +384,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-18";
+const APP_VERSION = "2026.12.06-19";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -767,14 +767,14 @@ function CeSoir() {
   const [feedsError, setFeedsError] = useState("");
   const [fluxOpen, setFluxOpen] = useState(false);
   const [surpriseInfoOpen, setSurpriseInfoOpen] = useState(false);
-  const [remotesOpen, setRemotesOpen] = useState(false);
+  const [remotesOpen, setRemotesOpen] = useState(false); // Réglages : schéma des 2 télécommandes
   // « S'inspirer » (Mes listes) : titres cochés comme source d'inspiration pour une recherche IA.
   const [inspireMode, setInspireMode] = useState(false);
   const [inspireSel, setInspireSel] = useState({}); // { "movie-123": { id, media_type, title, year } }
   const [inspireType, setInspireType] = useState("movie");
   // Recherches récentes (par personne, partagées entre ses appareils via le Worker).
   const [searchHistory, setSearchHistory] = useState([]);
-  const [searchFocused, setSearchFocused] = useState(false); // Réglages : schéma des 2 télécommandes
+  const [searchFocused, setSearchFocused] = useState(false); // panneau « Recherches récentes » ouvert
   const [surpriseMenuOpen, setSurpriseMenuOpen] = useState(false);
   const [activeFeed, setActiveFeed] = useState(null);
   // Onglets cochés du panneau Mes listes : un seul = la liste ; plusieurs = les titres présents dans
@@ -1774,6 +1774,17 @@ function CeSoir() {
     else if (favWasOpenRef.current) document.querySelector('[aria-label="Mes listes"]')?.focus();
     favWasOpenRef.current = favDrawerOpen;
   }, [favDrawerOpen]);
+  // Recherches récentes : à l'ouverture, sélection sur la première ; à la fermeture, retour sur
+  // le bouton « horloge » (sinon la télécommande perd sa position).
+  const historyWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (searchFocused) setTimeout(() => (document.querySelector("[data-history-item]") || document.querySelector("[data-history-close]"))?.focus(), 50);
+    else if (historyWasOpenRef.current) {
+      const a = document.activeElement;
+      if (!a || a === document.body || !document.contains(a) || a.closest?.("[data-search-history]")) document.querySelector("[data-history-toggle]")?.focus();
+    }
+    historyWasOpenRef.current = searchFocused;
+  }, [searchFocused]);
   const surpriseWasOpenRef = useRef(false);
   useEffect(() => {
     if (!IS_TV_APP) return;
@@ -1841,6 +1852,7 @@ function CeSoir() {
     episodesOpen && { key: "episodes", close: () => setEpisodesOpen(false) },
     surpriseInfoOpen && { key: "surpriseInfo", close: () => setSurpriseInfoOpen(false) },
     remotesOpen && { key: "remotes", close: () => setRemotesOpen(false) },
+    searchFocused && { key: "searchHistory", close: () => setSearchFocused(false) },
     surpriseMenuOpen && { key: "surpriseMenu", close: () => setSurpriseMenuOpen(false) },
     keywordDrawerOpen && { key: "keyword", close: () => setKeywordDrawerOpen(false) },
     providerDrawerOpen && { key: "providerDrawer", close: () => setProviderDrawerOpen(false) },
@@ -3541,51 +3553,54 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         </div>
         <div className="flex gap-2">
           <div className="flex-1 relative">
-            <input data-search-input value={moodInput} onChange={(e) => setMoodInput(e.target.value)} onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.currentTarget.readOnly) runSearch();
-                // Télécommande : flèche bas = entrer dans les recherches récentes (sinon la WebView
-                // garde la sélection dans le champ ou saute aux filtres situés dessous).
-                if (e.key === "ArrowDown" && !moodInput) {
-                  const first = document.querySelector("[data-history-item]");
-                  if (first) { e.preventDefault(); e.stopPropagation(); first.focus(); }
-                }
-              }}
-              onFocus={() => setSearchFocused(true)} onBlur={() => setTimeout(() => {
-                // On garde la liste ouverte si la sélection est passée dans les recherches récentes (télécommande).
-                if (!document.activeElement?.closest?.("[data-search-history]")) setSearchFocused(false);
-              }, 150)}
+            <input data-search-input value={moodInput} onChange={(e) => setMoodInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.currentTarget.readOnly) runSearch(); }}
               placeholder={searchMode === "ai" ? "Une comédie française récente avec…" : "Titre, acteur, réalisateur…"} className={`w-full rounded-xl px-4 py-3 text-sm ${moodInput ? "pr-10" : ""}`}
               style={{ background: C.bgCard, border: `1px solid ${C.border}`, color: C.ink }} />
-            {searchFocused && !moodInput && searchHistory.length > 0 && (
+            {searchFocused && (
+              // Recherches récentes : panneau ouvert par le bouton « horloge », fermé par sa croix,
+              // par Retour (télécommande) ou en descendant au-delà de « Effacer l'historique ».
               <div data-search-history className="absolute left-0 right-0 z-30 mt-1 rounded-xl p-1.5 shadow-lg" style={{ top: "100%", background: C.bgCard, border: `1px solid ${C.border}` }}
                 onKeyDown={(e) => {
-                  // Haut / bas : d'une recherche récente à l'autre (puis retour au champ en haut).
                   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
                   const items = [...document.querySelectorAll("[data-history-item]")];
+                  const closeBtn = document.querySelector("[data-history-close]");
+                  const clearBtn = document.querySelector("[data-history-clear]");
+                  e.preventDefault(); e.stopPropagation();
+                  if (e.target.hasAttribute("data-history-close")) {
+                    if (e.key === "ArrowDown") (items[0] || clearBtn)?.focus();
+                    return;
+                  }
+                  if (e.target.hasAttribute("data-history-clear")) {
+                    if (e.key === "ArrowUp") (items[items.length - 1] || closeBtn)?.focus(); else setSearchFocused(false);
+                    return;
+                  }
                   const cur = e.target.closest("[data-history-row]")?.querySelector("[data-history-item]") || e.target;
                   const i = items.indexOf(cur);
-                  e.preventDefault(); e.stopPropagation();
-                  if (e.target.hasAttribute("data-history-clear")) { if (e.key === "ArrowUp") items[items.length - 1]?.focus(); return; }
-                  if (e.key === "ArrowDown" && i < items.length - 1) items[i + 1].focus();
-                  else if (e.key === "ArrowDown") document.querySelector("[data-history-clear]")?.focus();
-                  else if (i > 0) items[i - 1].focus();
-                  else document.querySelector("[data-search-input]")?.focus();
-                }}
-                onBlur={() => setTimeout(() => { const a = document.activeElement; if (!a?.closest?.("[data-search-history]") && a?.tagName !== "INPUT") setSearchFocused(false); }, 150)}>
-                <p className="text-[11px] font-mono px-2 py-1" style={{ color: C.inkMuted }}>RECHERCHES RÉCENTES</p>
+                  if (e.key === "ArrowDown") (i < items.length - 1 ? items[i + 1] : clearBtn)?.focus();
+                  else (i > 0 ? items[i - 1] : closeBtn)?.focus();
+                }}>
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-mono px-2 py-1" style={{ color: C.inkMuted }}>RECHERCHES RÉCENTES</p>
+                  <button data-history-close onClick={() => setSearchFocused(false)} aria-label="Fermer les recherches récentes" className="p-1.5 rounded-lg">
+                    <Icon name="x" size={14} color={C.inkMuted} />
+                  </button>
+                </div>
+                {searchHistory.length === 0 && <p className="text-xs px-2 py-2" style={{ color: C.inkMuted }}>Aucune recherche pour l'instant.</p>}
                 {searchHistory.map((h) => (
                   <div key={h.sig} data-history-row className="flex items-center gap-1">
-                    <button data-history-item onMouseDown={(e) => e.preventDefault()} onClick={() => replaySearch(h)} className="flex-1 min-w-0 flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm" style={{ color: C.ink }}>
+                    <button data-history-item onClick={() => replaySearch(h)} className="flex-1 min-w-0 flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm" style={{ color: C.ink }}>
                       <Icon name={h.mode === "classic" ? "search" : "sparkles"} size={14} color={h.mode === "classic" ? C.inkMuted : C.amber} />
                       <span className="truncate">{h.mode === "inspire" ? `Inspiré de : ${h.seeds.map((x) => x.title).join(", ")} · ${h.type === "tv" ? "séries" : "films"}` : h.query}</span>
                     </button>
                     {h.mode !== "classic" && (
-                      <button onMouseDown={(e) => e.preventDefault()} onClick={() => replaySearch(h, true)} aria-label="Relancer l'IA" title="Relancer l'IA (nouvelles propositions)"
+                      <button onClick={() => replaySearch(h, true)} aria-label="Relancer l'IA" title="Relancer l'IA (nouvelles propositions)"
                         className="shrink-0 rounded-lg px-2 py-2 text-[11px]" style={{ color: C.amber }}>↻ IA</button>
                     )}
                   </div>
                 ))}
-                <button data-history-clear onMouseDown={(e) => e.preventDefault()} onClick={clearSearchHistory} className="w-full text-left text-[11px] px-2 py-1.5" style={{ color: C.inkMuted }}>Effacer l'historique</button>
+                {searchHistory.length > 0 && (
+                  <button data-history-clear onClick={clearSearchHistory} className="w-full text-left text-[11px] px-2 py-1.5" style={{ color: C.inkMuted }}>Effacer l'historique</button>
+                )}
               </div>
             )}
             {moodInput && (
@@ -3594,6 +3609,10 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               </button>
             )}
           </div>
+          <button data-history-toggle onClick={() => setSearchFocused((v) => !v)} aria-label="Recherches récentes" aria-expanded={searchFocused} title="Recherches récentes"
+            className="rounded-xl px-3 flex items-center justify-center" style={{ background: searchFocused ? C.amber : C.bgCard, border: `1px solid ${C.border}` }}>
+            <Icon name="history" size={18} color={searchFocused ? "#1A1305" : C.inkMuted} />
+          </button>
           <button onClick={runSearch} disabled={searchMode === "ai" ? moodLoading : resultsLoading} className="rounded-xl px-4 flex items-center justify-center" style={{ background: C.amber, color: "#1A1305" }} aria-label="Chercher">
             <Icon name={(searchMode === "ai" ? moodLoading : resultsLoading) ? "loader" : (searchMode === "ai" ? "sparkles" : "search")} size={18} color="#1A1305" fill={(searchMode === "ai" && !moodLoading) ? "#1A1305" : "none"} />
           </button>
