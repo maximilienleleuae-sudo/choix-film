@@ -38,8 +38,10 @@
   .scrollbar-none { scrollbar-width: none; }
   .animate-spin { animation: spin 1s linear infinite; }
   /* Appli TV (télécommande) : élément sélectionné très visible. */
-  .tv :focus { outline: 4px solid #E8A33D !important; outline-offset: 3px; }
-  .tv a:focus, .tv button:focus { box-shadow: 0 0 0 8px #E8A33D40; }
+  /* Contour dessiné à l'intérieur de l'élément : jamais rogné par une zone qui défile ou masque
+     ce qui dépasse (rangées de filtres, listes, cartes). */
+  .tv :focus { outline: 4px solid #E8A33D !important; outline-offset: -4px; }
+  .tv a:focus, .tv button:focus, .tv select:focus { box-shadow: inset 0 0 0 8px #E8A33D33; }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
@@ -382,7 +384,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-16";
+const APP_VERSION = "2026.12.06-17";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -4075,13 +4077,14 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           { id: "jaimepas", label: "J'aime pas", icon: "thumbsDown", color: C.danger, dark: "#fff", items: dislikedItems, onRemove: removeDislike, empty: "Marque des titres \"j'aime pas\" pour qu'ils ne soient plus proposés." },
         ];
         const selectedTabs = drawerTabs.filter((t) => favDrawerTabs.includes(t.id));
-        if (!selectedTabs.length) selectedTabs.push(drawerTabs[0]);
         // matchKey : titre auquel se rattache l'entrée (pour « Reprendre », un épisode compte pour sa
         // série), afin que le cumul avec les autres listes fonctionne.
         const keyOfEntry = (f) => (typeof f === "string" ? f : f.matchKey || f.key);
         // Cumul (ET) : titres présents dans chaque liste cochée. On garde l'entrée la plus complète
         // (avec titre / affiche) parmi les listes, l'ancien format "déjà vu" n'ayant qu'une clé.
-        const activeTab = selectedTabs.length === 1 ? selectedTabs[0] : (() => {
+        const activeTab = selectedTabs.length === 0
+          ? { id: "aucune", label: "aucune liste", items: [], onRemove: null, empty: "Aucune liste cochée : touche une liste ci-dessus pour l'afficher." }
+          : selectedTabs.length === 1 ? selectedTabs[0] : (() => {
           const keySets = selectedTabs.map((t) => new Set(t.items.map(keyOfEntry)));
           const common = [...new Set(selectedTabs[0].items.map(keyOfEntry))].filter((k) => keySets.every((set) => set.has(k)));
           const items = common.map((k) => {
@@ -4101,7 +4104,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           && isOnIptv(iptvIndex, { media_type: f.media_type, title: f.title, release_date: /^\d{4}$/.test(f.year || "") ? `${f.year}-01-01` : "" });
         const toggleDrawerTab = (id) => setFavDrawerTabs((prev) => {
           if (!prev.includes(id)) return [...prev, id];
-          return prev.length > 1 ? prev.filter((x) => x !== id) : prev; // toujours au moins une liste
+          return prev.filter((x) => x !== id); // on peut aussi tout décocher
         });
         return (
           <div data-fav-drawer className="fixed left-0 right-0 bottom-0 rounded-t-2xl card-transition"
