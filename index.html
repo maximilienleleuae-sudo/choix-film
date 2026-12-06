@@ -382,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-9";
+const APP_VERSION = "2026.12.06-10";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -765,6 +765,7 @@ function CeSoir() {
   const [feedsError, setFeedsError] = useState("");
   const [fluxOpen, setFluxOpen] = useState(false);
   const [surpriseInfoOpen, setSurpriseInfoOpen] = useState(false);
+  const [remotesOpen, setRemotesOpen] = useState(false); // Réglages : schéma des 2 télécommandes
   const [surpriseMenuOpen, setSurpriseMenuOpen] = useState(false);
   const [activeFeed, setActiveFeed] = useState(null);
   // Onglets cochés du panneau Mes listes : un seul = la liste ; plusieurs = les titres présents dans
@@ -1830,6 +1831,7 @@ function CeSoir() {
     fluxOpen && { key: "flux", close: () => setFluxOpen(false) },
     episodesOpen && { key: "episodes", close: () => setEpisodesOpen(false) },
     surpriseInfoOpen && { key: "surpriseInfo", close: () => setSurpriseInfoOpen(false) },
+    remotesOpen && { key: "remotes", close: () => setRemotesOpen(false) },
     surpriseMenuOpen && { key: "surpriseMenu", close: () => setSurpriseMenuOpen(false) },
     keywordDrawerOpen && { key: "keyword", close: () => setKeywordDrawerOpen(false) },
     providerDrawerOpen && { key: "providerDrawer", close: () => setProviderDrawerOpen(false) },
@@ -3761,6 +3763,64 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
       </div>
       )}
 
+      {remotesOpen && (
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ background: "#000000b0", zIndex: 60 }} onClick={() => setRemotesOpen(false)}>
+          <div className="w-full rounded-2xl p-5 overflow-y-auto" style={{ background: C.bgCard, border: `1px solid ${C.border}`, maxWidth: 900, maxHeight: "92vh" }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-display text-xl">Télécommandes</h3>
+              <button onClick={() => setRemotesOpen(false)} aria-label="Fermer"><Icon name="x" size={20} color={C.inkMuted} /></button>
+            </div>
+            <p className="text-xs mb-4" style={{ color: C.inkMuted }}>Même appli sur les deux TV : seules les touches disponibles changent.</p>
+            <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
+              <div className="rounded-xl p-4" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
+                <p className="text-sm font-medium mb-3">Google TV Streamer</p>
+                <div className="flex gap-4 items-start">
+                  <svg viewBox="0 0 120 330" width="110" role="img" aria-label="Télécommande Google TV Streamer" className="shrink-0">
+                    <rect x="20" y="5" width="80" height="320" rx="40" fill="#ECE8E1" />
+                    <circle cx="60" cy="58" r="33" fill="#F8F6F2" stroke="#7EE0A6" strokeWidth="3" />
+                    <circle cx="60" cy="58" r="13" fill="#E3DED6" stroke="#7EE0A6" strokeWidth="3" />
+                    <circle cx="42" cy="118" r="11" fill="#F8F6F2" stroke="#7EE0A6" strokeWidth="3" /><text x="42" y="122" fontSize="11" textAnchor="middle" fill="#333">←</text>
+                    <circle cx="78" cy="118" r="11" fill="#9C958C" stroke="#FF9B9B" strokeWidth="3" />
+                    <circle cx="42" cy="150" r="11" fill="#F8F6F2" stroke="#FF9B9B" strokeWidth="3" />
+                    <rect x="67" y="139" width="22" height="58" rx="11" fill="#F8F6F2" stroke="#FF9B9B" strokeWidth="3" />
+                    <circle cx="42" cy="186" r="11" fill="#F8F6F2" stroke="#FF9B9B" strokeWidth="3" />
+                    <circle cx="42" cy="222" r="11" fill="#F8F6F2" stroke="#FF9B9B" strokeWidth="3" /><text x="42" y="225" fontSize="6" textAnchor="middle" fill="#333">YT</text>
+                    <circle cx="78" cy="222" r="11" fill="#F8F6F2" stroke="#FF9B9B" strokeWidth="3" /><text x="78" y="225" fontSize="6" textAnchor="middle" fill="#333">NFLX</text>
+                    <circle cx="42" cy="258" r="8" fill="#F8F6F2" stroke="#FF9B9B" strokeWidth="3" />
+                    <circle cx="78" cy="258" r="8" fill="#F8F6F2" stroke="#E8A33D" strokeWidth="3" /><text x="78" y="261" fontSize="8" textAnchor="middle" fill="#333">★</text>
+                  </svg>
+                  <div className="text-xs space-y-2" style={{ color: C.inkMuted }}>
+                    <p><span style={{ color: "#7EE0A6" }}>●</span> <span style={{ color: C.ink }}>Utilisables :</span> croix + OK (naviguer, valider), Retour (fermer / quitter).</p>
+                    <p><span style={{ color: C.amber }}>●</span> <span style={{ color: C.ink }}>Étoile :</span> à régler dans les paramètres de la TV pour ouvrir « Quoi regarder ».</p>
+                    <p><span style={{ color: "#FF9B9B" }}>●</span> <span style={{ color: C.ink }}>Réservés au système :</span> Accueil, micro, volume, sourdine, YouTube, Netflix, marche.</p>
+                    <p>Pas de touches de couleur ni de chiffres. Raccourcis de l'app en haut de l'écran : Mes listes, Surprends-moi.</p>
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl p-4" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
+                <p className="text-sm font-medium mb-1">Freebox Player Ultra</p>
+                <p className="text-xs mb-3" style={{ color: C.amber }}>Proposition — pas encore active : à confirmer avec « Tester les touches ».</p>
+                <div className="text-xs">
+                  {[
+                    ["▶︎❚❚", "Lancer le titre sélectionné (film → VLC, série → épisodes)"],
+                    ["Info", "Ouvrir la fiche"],
+                    ["CH+ / CH−", "Résultats suivants / remonter en haut"],
+                    ["🔴 🟢 🟡 🔵", "Déjà vu · J'aime · Perso · Foyer"],
+                    ["1 · 2 · 3 · 4", "Surprends-moi · Mes listes · Flux · Prochains épisodes"],
+                    ["0", "Recherche prête à écrire"],
+                  ].map(([k, a]) => (
+                    <div key={k} className="flex gap-3 py-1.5" style={{ borderTop: `1px solid ${C.border}` }}>
+                      <span className="font-mono shrink-0" style={{ color: C.ink, minWidth: 92 }}>{k}</span>
+                      <span style={{ color: C.inkMuted }}>{a}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {surpriseInfoOpen && (
         <div className="fixed inset-0 z-50 flex items-end" style={{ background: "#000000a0" }} onClick={() => setSurpriseInfoOpen(false)}>
           <div className="w-full rounded-t-2xl p-5 overflow-y-auto" style={{ background: C.bgCard, borderTop: `1px solid ${C.border}`, maxHeight: "80vh" }} onClick={(e) => e.stopPropagation()}>
@@ -4180,18 +4240,22 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               </>
             )}
 
+            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>TÉLÉCOMMANDES</label>
             {IS_TV_APP && (
               <>
-                <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>TÉLÉCOMMANDE</label>
                 <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
-                  Mode test : affiche le nom de chaque touche spéciale pressée (lecture, couleurs, chaînes, chiffres, menu…), pour choisir ensuite l'action de chacune. Nécessite l'appli TV v2.
+                  Active le test, puis appuie sur une touche de la télécommande (lecture, couleur, chiffre…) : son nom s'affiche en bas de l'écran. Note les noms pour choisir ensuite ce que fait chaque touche.
                 </p>
-                <button onClick={() => setTvKeyTest((v) => !v)} className="w-full text-center text-sm py-2.5 rounded-lg mb-4"
+                <button onClick={() => setTvKeyTest((v) => !v)} className="w-full text-center text-sm py-2.5 rounded-lg mb-2"
                   style={{ background: tvKeyTest ? C.amber : C.bg, color: tvKeyTest ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
                   {tvKeyTest ? "Test des touches : activé" : "Tester les touches"}
                 </button>
               </>
             )}
+            <button onClick={() => setRemotesOpen(true)} className="w-full text-center text-sm py-2.5 rounded-lg mb-4"
+              style={{ background: C.bg, color: C.ink, border: `1px solid ${C.border}` }}>
+              Voir les télécommandes (Google TV, Freebox)
+            </button>
 
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>LECTURE IPTV (VLC)</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
@@ -4246,13 +4310,27 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
 
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>CONTENU</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
-              Inclure le contenu classé adulte (pornographique) dans les recherches et découvertes. Désactivé par défaut — TMDB filtre déjà ce contenu tant que ce n'est pas activé ici.
+              Inclure le contenu classé adulte dans les recherches et découvertes. Désactivé par défaut — TMDB filtre déjà ce contenu tant que ce n'est pas activé ici.
             </p>
             <button onClick={toggleIncludeAdult}
               className="w-full text-center text-sm py-2.5 rounded-lg mb-4 flex items-center justify-center gap-2"
               style={{ background: includeAdult ? C.danger : C.bg, color: includeAdult ? "#fff" : C.ink, border: `1px solid ${C.border}` }}>
               {includeAdult ? "Contenu adulte activé — désactiver" : "Activer le contenu adulte"}
             </button>
+
+            {[["RÉGLAGES TECHNIQUES", [["Séries récupérées par nuit (Home Assistant)", "450", "MAX_NIGHTLY_SERIES · iptv_sync.py"], ["Pause entre deux séries", "1 s", "iptv_sync.py"], ["Demandes « Épisodes » (Home Assistant)", "toutes les minutes, puis toutes les 5 min de 17 h à 1 h une fois tout récupéré", "automatisation HA"], ["Attente max des épisodes demandés", "4 min", "index.html"], ["Rafraîchissement des épisodes", "après 7 jours", "index.html"], ["Demandes abandonnées", "après 1 h", "Worker"], ["Vu automatique (TV)", "90 % du film / de l'épisode (temps passé dans VLC)", "index.html"], ["Reprise (TV)", "position estimée, relance 30 s avant", "index.html"], ["Lancement de VLC (TV)", "adresse seule, sans type", "index.html"], ["Version lancée", "VO pour les titres étrangers, ou toujours VF", "Réglages ci-dessus"], ["Liens Prime Video / Netflix", "JustWatch, gardés 7 jours", "Worker"], ["Badge Prime de Mes listes", "TMDB, gardé 7 jours sur l'appareil", "index.html"], ["Identifiants IPTV par défaut", "secrets IPTV_SERVER / USERNAME / PASSWORD", "Cloudflare Pages"], ["Alerte mise à jour", "après 30 h sans passage réussi", "Worker"]]], ["DÉPANNAGE", [["« Home Assistant n'a pas répondu »", "Automatisation « toutes les minutes » absente ou désactivée ; voir iptv_sync.log."], ["« Épisodes introuvables »", "Série absente chez le fournisseur, ou identifiants IPTV à vérifier."], ["« Ouvrir Smarters » au lieu de « Regarder » / « Épisodes »", "Titre absent du catalogue IPTV, ou identifiants IPTV manquants."], ["VLC s'ouvre (écran noir) puis revient", "Source défectueuse : essaie un autre épisode / une autre version. Si tout coupe : une autre lecture occupe l'abonnement, attends 5 à 10 min."], ["Coupure en cours de lecture", "Augmente « Mise en cache réseau » dans VLC (3000 ms). Si ça coupe toujours au même endroit : source défectueuse."], ["Pas de sous-titres en VO", "VLC → Sous-titres → langue préférée : Français (ou VO sans sous-titres FR chez le fournisseur)."], ["Pas de « vu » ni de « Reprendre » (TV)", "Reviens dans l'app après VLC ; vérifie que l'appli TV est à jour."], ["Prime Video / Netflix s'ouvre sur l'accueil", "Lien direct introuvable : cherche le titre affiché à l'écran."], ["Identifiants IPTV à ressaisir", "Secrets IPTV_* dans Cloudflare Pages, puis redéploiement."], ["Alerte « mise à jour automatique »", "Passage de nuit en échec : journal iptv_sync.log dans Home Assistant."], ["Build de l'appli TV en échec", "Envoyer l'adresse de la page GitHub → Actions."]]]].map(([label, rows]) => (
+              <details key={label} className="mb-3 rounded-lg" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
+                <summary className="text-xs font-mono px-3 py-2.5 cursor-pointer" style={{ color: C.inkMuted }}>{label}</summary>
+                <div className="px-3 pb-3">
+                  {rows.map((r) => (
+                    <div key={r[0]} className="py-1.5 text-xs" style={{ borderTop: `1px solid ${C.border}` }}>
+                      <p style={{ color: C.ink }}>{r[0]}</p>
+                      <p style={{ color: C.inkMuted }}>{r[1]}{r[2] ? <span className="font-mono" style={{ color: C.inkMuted, opacity: 0.7 }}> · {r[2]}</span> : null}</p>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ))}
 
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>VERSION DE L'APP</label>
             <p className="text-xs mb-4" style={{ color: C.ink }}>
