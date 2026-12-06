@@ -1,0 +1,17 @@
+# PLUS TARD SEULEMENT (dans environ un mois), quand l'app affiche « épisodes : N/N séries »
+# avec deux nombres égaux (Réglages → Mises à jour automatiques) :
+# dans /config/automations.yaml, REMPLACER le bloc « quoi_regarder_iptv_episodes » par celui-ci.
+
+- id: quoi_regarder_iptv_episodes
+  alias: "Quoi regarder : épisodes demandés depuis l'app"
+  description: "Toutes les 5 min, de 17 h à 1 h : traite les demandes « Épisodes » de l'app."
+  triggers:
+    - trigger: time_pattern
+      minutes: "/5"
+  conditions:
+    - condition: time
+      after: "17:00:00"
+      before: "01:00:00"
+  actions:
+    - action: shell_command.iptv_episodes
+  mode: single

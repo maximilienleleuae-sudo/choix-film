@@ -1,0 +1,23 @@
+# À COLLER À LA FIN DE /config/automations.yaml
+# (supprimer d'abord l'ancienne automatisation « Quoi regarder : mise à jour du catalogue IPTV »
+#  si elle a été créée à la main dans l'interface, pour ne pas l'avoir en double)
+
+- id: quoi_regarder_iptv_sync
+  alias: "Quoi regarder : mise à jour du catalogue IPTV"
+  description: "Chaque nuit à 4h30 : catalogue IPTV publié sur GitHub + épisodes des séries."
+  triggers:
+    - trigger: time
+      at: "04:30:00"
+  actions:
+    - action: shell_command.iptv_sync
+  mode: single
+
+- id: quoi_regarder_iptv_episodes
+  alias: "Quoi regarder : épisodes demandés depuis l'app"
+  description: "Chaque minute : traite les demandes « Épisodes » de l'app (un seul petit appel si rien en attente)."
+  triggers:
+    - trigger: time_pattern
+      minutes: "/1"
+  actions:
+    - action: shell_command.iptv_episodes
+  mode: single

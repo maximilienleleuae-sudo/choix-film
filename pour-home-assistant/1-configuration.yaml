@@ -1,0 +1,7 @@
+# À COLLER À LA FIN DE /config/configuration.yaml
+# (s'il existe déjà une ligne « shell_command: », coller seulement les 2 lignes en dessous,
+#  sous celle qui existe, avec 2 espaces au début de chaque ligne)
+
+shell_command:
+  iptv_sync: "nohup python3 /config/scripts/iptv_sync/iptv_sync.py > /dev/null 2>&1 &"
+  iptv_episodes: "nohup python3 /config/scripts/iptv_sync/iptv_sync.py --queue > /dev/null 2>&1 &"
