@@ -281,7 +281,14 @@ public class MainActivity extends Activity {
         if ("notype".equals(mode)) i.setData(Uri.parse(url));
         else i.setDataAndType(Uri.parse(url), "video/*");
         if (title != null && !title.isEmpty()) i.putExtra("title", title);
-        if (pos > 0) i.putExtra("position", pos);
+        // Position décidée par l'app (reprise ou début), pas par l'historique de VLC :
+        // « from_start » empêche VLC de reprendre de lui-même là où il s'était arrêté.
+        if (pos > 0) {
+            i.putExtra("position", pos);
+            i.putExtra("from_start", false);
+        } else {
+            i.putExtra("from_start", true);
+        }
         pendingPlayId = id;
         if ("player".equals(mode)) {
             i.setComponent(new ComponentName("org.videolan.vlc", "org.videolan.vlc.gui.video.VideoPlayerActivity"));
