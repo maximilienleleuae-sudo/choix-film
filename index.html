@@ -382,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-13";
+const APP_VERSION = "2026.12.06-14";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -765,7 +765,11 @@ function CeSoir() {
   const [feedsError, setFeedsError] = useState("");
   const [fluxOpen, setFluxOpen] = useState(false);
   const [surpriseInfoOpen, setSurpriseInfoOpen] = useState(false);
-  const [remotesOpen, setRemotesOpen] = useState(false); // Réglages : schéma des 2 télécommandes
+  const [remotesOpen, setRemotesOpen] = useState(false);
+  // « S'inspirer » (Mes listes) : titres cochés comme source d'inspiration pour une recherche IA.
+  const [inspireMode, setInspireMode] = useState(false);
+  const [inspireSel, setInspireSel] = useState({}); // { "movie-123": { id, media_type, title, year } }
+  const [inspireType, setInspireType] = useState("movie"); // Réglages : schéma des 2 télécommandes
   const [surpriseMenuOpen, setSurpriseMenuOpen] = useState(false);
   const [activeFeed, setActiveFeed] = useState(null);
   // Onglets cochés du panneau Mes listes : un seul = la liste ; plusieurs = les titres présents dans
@@ -2237,6 +2241,82 @@ function CeSoir() {
   // "Ambiance similaire (IA)" : contrairement a moreLikeThis (recommendations TMDB, basees sur des
   // votes croises d'autres utilisateurs), on demande a l'IA d'analyser synopsis/mots-cles/realisateur
   // de CE titre precis pour cibler son ambiance reelle plutot que juste "meme genre, autre titre".
+  // Recherche IA à partir de plusieurs titres choisis dans Mes listes : l'IA reçoit pour chacun
+  // titre, année, genres et synopsis, cherche ce qui les relie (ton, thèmes, univers), puis propose
+  // des titres réels du type demandé, retrouvés ensuite un par un sur TMDB (titre + année).
+  async function runInspiredSearch(seeds, type) {
+    setFavDrawerOpen(false);
+    setInspireMode(false);
+    setFluxOpen(false);
+    setActiveFeed(null);
+    lastFeedRef.current = null;
+    setResultsLoading(true);
+    setResultsError("");
+    setResultsSource("classic");
+    const seq = ++resultsReqRef.current;
+    try {
+      const details = await Promise.all(seeds.slice(0, 8).map((sd) =>
+        tmdbFetch(`/${sd.media_type === "tv" ? "tv" : "movie"}/${sd.id}`, {}).catch(() => null)));
+      const lines = seeds.slice(0, 8).map((sd, i) => {
+        const d = details[i] || {};
+        const year = (d.release_date || d.first_air_date || "").slice(0, 4) || sd.year || "?";
+        const genres = (d.genres || []).map((g) => g.name).join(", ");
+        return `- ${sd.media_type === "tv" ? "Série" : "Film"} : ${d.title || d.name || sd.title} (${year})${d.original_title || d.original_name ? ` [titre original : ${d.original_title || d.original_name}]` : ""} — genres : ${genres || "?"} — ${String(d.overview || "").slice(0, 400)}`;
+      }).join("\n");
+      const want = type === "tv" ? "séries" : "films";
+      const system = `Tu es un critique de cinéma et de séries. Voici des titres qu'on aime :
+${lines}
+
+Identifie ce qui les relie vraiment (ton, thèmes, univers, rythme, sensibilité) puis propose 25 ${want} RÉELS et existants qui partagent ce qui fait leur charme commun — pas seulement le même genre. Varie les époques et les pays, évite les titres déjà listés ci-dessus.
+
+Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, sans balises markdown :
+{"lien":"une phrase en français qui résume ce qui relie les titres","titres":[{"titre":"titre français ou international","titre_original":"titre original","annee":1999}]}`;
+      const res = await fetch(WORKER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 2500, system, messages: [{ role: "user", content: `Propose des ${want}.` }] }),
+      });
+      const data = await res.json();
+      const text = (data.content || []).map((b) => b.text || "").join("").replace(/```json|```/g, "").trim();
+      const parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+      const kind = type === "tv" ? "tv" : "movie";
+      const seedKeys = new Set(seeds.map((sd) => `${sd.media_type}-${sd.id}`));
+      const dislikedKeys = new Set(dislikedItems.map((f) => f.key));
+      const found = await Promise.all((parsed.titres || []).slice(0, 25).map(async (t) => {
+        const y = Number(t.annee) || null;
+        for (const q of [t.titre_original, t.titre].filter(Boolean)) {
+          try {
+            const r = await tmdbFetch(`/search/${kind}`, { query: q, page: "1" });
+            const list = (r.results || []);
+            const yearOf = (it) => Number((it.release_date || it.first_air_date || "").slice(0, 4)) || null;
+            const hit = list.find((it) => !y || !yearOf(it) || Math.abs(yearOf(it) - y) <= 1) || null;
+            if (hit) return { ...hit, media_type: kind };
+          } catch {}
+        }
+        return null;
+      }));
+      if (seq !== resultsReqRef.current) return;
+      const seen = new Set();
+      let items = found.filter(Boolean).filter((it) => {
+        const k = `${kind}-${it.id}`;
+        if (seen.has(k) || seedKeys.has(k) || dislikedKeys.has(k) || seenIds.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      const before = items.length;
+      if (iptvOnly && iptvIndex) items = items.filter((it) => isOnIptv(iptvIndex, it));
+      setResultsPage(1);
+      setResultsHasMore(false);
+      setResults(items);
+      setCurrentIndex(0);
+      if (parsed.lien) showToast(`Inspiré de ${seeds.length} titre${seeds.length > 1 ? "s" : ""} : ${parsed.lien}`);
+      if (!items.length) setResultsError(before ? "Aucune suggestion disponible sur ton IPTV — désactive « Dispo IPTV » pour tout voir." : "L'IA n'a rien trouvé d'exploitable — réessaie ou change de titres.");
+    } catch {
+      if (seq === resultsReqRef.current) setResultsError("La recherche IA a échoué (Worker / API Claude) — réessaie.");
+    }
+    if (seq === resultsReqRef.current) setResultsLoading(false);
+  }
+
   async function moreLikeThisAI(item, detail) {
     setDetailItem(null);
     setFluxOpen(false);
@@ -3942,6 +4022,13 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             <p className="px-5 text-[11px] mb-1" style={{ color: C.inkMuted }}>
               {selectedTabs.length > 1 ? "Titres présents dans toutes les listes cochées. " : ""}Touche plusieurs listes pour voir les titres qu'elles ont en commun.
             </p>
+            <div className="px-5 mb-1">
+              <button data-fav-line onClick={() => { setInspireMode((v) => !v); }} className="w-full rounded-lg py-2 text-xs font-medium flex items-center justify-center gap-1.5"
+                style={{ background: inspireMode ? C.amber : C.bg, border: `1px solid ${C.border}`, color: inspireMode ? "#1A1305" : C.ink }}>
+                <Icon name="sparkles" size={13} color={inspireMode ? "#1A1305" : C.amber} />
+                {inspireMode ? "S'inspirer : coche des titres (toutes listes), puis Lancer en bas" : "S'inspirer de plusieurs titres (IA)"}
+              </button>
+            </div>
             <div className="px-5 pb-6 overflow-y-auto" style={{ maxHeight: "50vh" }}>
               {activeTab.items.length > 0 && !activeTab.onOpen && (
                 <button data-fav-line onClick={() => openListInGrid(activeTab)} className="w-full rounded-lg py-2 mb-1 text-xs font-medium flex items-center justify-center gap-1.5"
@@ -3954,7 +4041,26 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                 <div key={f.key} data-fav-row className="flex items-center gap-3 py-2" style={{ borderBottom: `1px solid ${C.border}` }}>
                   {/* Ligne entière = un seul bouton (affiche + titre) : à la télécommande, flèche bas
                       d'un titre au suivant, flèche droite pour la corbeille. */}
-                  <button data-fav-line className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg" onClick={() => (activeTab.onOpen ? activeTab.onOpen(f) : f.id && openDetail({ id: f.id, media_type: f.media_type }))} disabled={!f.id && !activeTab.onOpen}>
+                  <button data-fav-line className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-lg" onClick={() => {
+                    if (inspireMode) {
+                      if (!f.id || (f.media_type !== "movie" && f.media_type !== "tv")) return;
+                      const k = `${f.media_type}-${f.id}`;
+                      setInspireSel((prev) => {
+                        const next = { ...prev };
+                        if (next[k]) delete next[k];
+                        else if (Object.keys(next).length < 8) next[k] = { id: f.id, media_type: f.media_type, title: (f.title || "").replace(/ · S\d+E\d+$/, ""), year: f.year };
+                        else showToast("8 titres maximum");
+                        return next;
+                      });
+                      return;
+                    }
+                    if (activeTab.onOpen) activeTab.onOpen(f); else if (f.id) openDetail({ id: f.id, media_type: f.media_type });
+                  }} disabled={!f.id && !activeTab.onOpen}>
+                    {inspireMode && (
+                      <span className="shrink-0 rounded flex items-center justify-center" style={{ width: 20, height: 20, border: `2px solid ${C.amber}`, background: inspireSel[`${f.media_type}-${f.id}`] ? C.amber : "transparent" }}>
+                        {inspireSel[`${f.media_type}-${f.id}`] && <Icon name="check" size={12} color="#1A1305" />}
+                      </span>
+                    )}
                     <img src={f.poster ? `https://image.tmdb.org/t/p/w92${f.poster}` : FALLBACK_POSTER} alt="" className="w-10 h-14 object-cover rounded shrink-0" style={{ background: C.bg }} />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm truncate">{f.title}</p>
@@ -3987,6 +4093,26 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                 </div>
               ))}
             </div>
+            {inspireMode && (
+              <div className="px-5 py-3 flex flex-wrap items-center gap-2" style={{ borderTop: `1px solid ${C.border}`, background: C.bgCard }}>
+                <span className="text-xs flex-1 min-w-0" style={{ color: C.inkMuted }}>
+                  {Object.keys(inspireSel).length ? `${Object.keys(inspireSel).length} titre(s) : ${Object.values(inspireSel).map((x) => x.title).join(", ")}` : "Coche 1 à 8 titres dans les listes."}
+                </span>
+                <div className="flex rounded-full p-0.5" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
+                  {[["movie", "Films"], ["tv", "Séries"]].map(([t, l]) => (
+                    <button key={t} onClick={() => setInspireType(t)} aria-pressed={inspireType === t} className="rounded-full px-3 py-1.5 text-xs font-medium"
+                      style={{ background: inspireType === t ? C.amber : "transparent", color: inspireType === t ? "#1A1305" : C.inkMuted }}>{l}</button>
+                  ))}
+                </div>
+                <button data-fav-line disabled={!Object.keys(inspireSel).length} onClick={() => runInspiredSearch(Object.values(inspireSel), inspireType)}
+                  className="rounded-full px-4 py-2 text-xs font-semibold flex items-center gap-1.5" style={{ background: Object.keys(inspireSel).length ? C.amber : C.bg, color: Object.keys(inspireSel).length ? "#1A1305" : C.inkMuted }}>
+                  <Icon name="sparkles" size={13} color={Object.keys(inspireSel).length ? "#1A1305" : C.inkMuted} /> Lancer
+                </button>
+                {Object.keys(inspireSel).length > 0 && (
+                  <button onClick={() => setInspireSel({})} className="text-xs px-2 py-2" style={{ color: C.inkMuted }}>Vider</button>
+                )}
+              </div>
+            )}
           </div>
         );
       })()}
