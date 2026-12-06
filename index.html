@@ -382,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-14";
+const APP_VERSION = "2026.12.06-15";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -2417,7 +2417,7 @@ Contraintes :
   // Genre / note / tri / pays / année sont ensuite appliqués en post-filtrage côté client : l'API
   // /search de TMDB ne les accepte pas nativement (contrairement à /discover), donc c'est la seule
   // façon de les rendre cumulables avec une recherche par texte.
-  async function runClassicSearch({ page = 1, append = false, type = mediaType, genreIds = activeGenreIds, minVote = minRating, sort = sortBy, originCountries = activeCountries, yearFrom = activeYearFrom ?? undefined, yearTo = activeYearTo ?? undefined, iptv = iptvOnly } = {}) {
+  async function runClassicSearch({ page = 1, append = false, type = mediaType, genreIds = activeGenreIds, minVote = minRating, sort = sortBy, originCountries = activeCountries, yearFrom = activeYearFrom ?? undefined, yearTo = activeYearTo ?? undefined, iptv = iptvOnly, maxRuntime = activeMaxRuntime ?? undefined } = {}) {
     const query = moodInput.trim();
     if (!query) return;
     setResultsSource("classic");
@@ -2486,6 +2486,10 @@ Contraintes :
         });
       }
       if (iptv && iptvIndex) items = items.filter((it) => isOnIptv(iptvIndex, it));
+      if (maxRuntime) {
+        items = await filterByRuntime(items, kind, maxRuntime);
+        if (seq !== resultsReqRef.current) return;
+      }
 
       const sortField = sort.startsWith("vote_average") ? "vote_average" : sort.startsWith("primary_release_date") ? "date" : "popularity";
       items.sort((a, b) => {
@@ -2507,7 +2511,29 @@ Contraintes :
     if (append) setResultsLoadingMore(false); else if (seq === resultsReqRef.current) setResultsLoading(false);
   }
 
-  function runSearch() { if (searchMode === "ai") runMoodSearch(); else runClassicSearch(); }
+  function runSearch() {
+    // Champ vide (effacé avec la croix) : retour aux suggestions par défaut.
+    if (!moodInput.trim()) { resetToSuggestions(); return; }
+    if (searchMode === "ai") runMoodSearch(); else runClassicSearch();
+  }
+  function resetToSuggestions() {
+    setActiveFeed(null);
+    lastFeedRef.current = null;
+    runDiscover({ genreIds: preferredGenreIds.length ? preferredGenreIds : [], genreOr: true });
+  }
+  // Durée max (filtre « Durée ») pour la recherche par titre / acteur : les résultats de recherche
+  // n'ont pas de durée, on la lit sur la fiche de chaque titre (mise en cache par le Worker).
+  async function filterByRuntime(items, kind, maxRuntime) {
+    if (!maxRuntime) return items;
+    const checked = await Promise.all(items.slice(0, 80).map(async (it) => {
+      try {
+        const d = await tmdbFetch(`/${kind}/${it.id}`, {});
+        const rt = kind === "movie" ? d.runtime : (d.episode_run_time?.[0] || d.last_episode_to_air?.runtime);
+        return rt && rt <= maxRuntime ? it : null;
+      } catch { return null; }
+    }));
+    return checked.filter(Boolean);
+  }
 
   // Passerelle commune pour la barre de filtres (genres, note, tri, année, pays, plateforme,
   // Films/Séries, LGBT+) : applique les critères à la recherche classique en cours si elle est
@@ -2535,7 +2561,7 @@ Contraintes :
       lastFeedRef.current = null;
       runDiscover(overrides);
     } else if (inClassicSearch) {
-      if ("providerIds" in overrides || "keywordIds" in overrides || "certifications" in overrides || ("maxRuntime" in overrides && overrides.maxRuntime)) {
+      if ("providerIds" in overrides || "keywordIds" in overrides || "certifications" in overrides) {
         showToast("Ce filtre n'est pas compatible avec une recherche par titre/acteur — utilisable en mode Découverte.");
         return;
       }
@@ -2591,6 +2617,7 @@ Contraintes :
       if (activeCountries.length) items = items.filter((it) => (it.origin_country || []).some((c) => activeCountries.includes(c)));
       if (iptvOnly && iptvIndex) items = items.filter((it) => isOnIptv(iptvIndex, it));
       items.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+      if (activeMaxRuntime) items = await filterByRuntime(items, kind, activeMaxRuntime);
 
       setResultsPage(1);
       setResultsHasMore(false);
@@ -3464,7 +3491,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               placeholder={searchMode === "ai" ? "Une comédie française récente avec…" : "Titre, acteur, réalisateur…"} className={`w-full rounded-xl px-4 py-3 text-sm ${moodInput ? "pr-10" : ""}`}
               style={{ background: C.bgCard, border: `1px solid ${C.border}`, color: C.ink }} />
             {moodInput && (
-              <button onClick={() => setMoodInput("")} aria-label="Effacer la recherche" className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full">
+              <button onClick={() => { setMoodInput(""); if (resultsSource === "classic") resetToSuggestions(); }} aria-label="Effacer la recherche" className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full">
                 <Icon name="x" size={16} color={C.inkMuted} />
               </button>
             )}
