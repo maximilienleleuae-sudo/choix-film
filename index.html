@@ -384,7 +384,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-17";
+const APP_VERSION = "2026.12.06-18";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -3541,7 +3541,15 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         </div>
         <div className="flex gap-2">
           <div className="flex-1 relative">
-            <input value={moodInput} onChange={(e) => setMoodInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runSearch()}
+            <input data-search-input value={moodInput} onChange={(e) => setMoodInput(e.target.value)} onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.currentTarget.readOnly) runSearch();
+                // Télécommande : flèche bas = entrer dans les recherches récentes (sinon la WebView
+                // garde la sélection dans le champ ou saute aux filtres situés dessous).
+                if (e.key === "ArrowDown" && !moodInput) {
+                  const first = document.querySelector("[data-history-item]");
+                  if (first) { e.preventDefault(); e.stopPropagation(); first.focus(); }
+                }
+              }}
               onFocus={() => setSearchFocused(true)} onBlur={() => setTimeout(() => {
                 // On garde la liste ouverte si la sélection est passée dans les recherches récentes (télécommande).
                 if (!document.activeElement?.closest?.("[data-search-history]")) setSearchFocused(false);
@@ -3550,11 +3558,24 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               style={{ background: C.bgCard, border: `1px solid ${C.border}`, color: C.ink }} />
             {searchFocused && !moodInput && searchHistory.length > 0 && (
               <div data-search-history className="absolute left-0 right-0 z-30 mt-1 rounded-xl p-1.5 shadow-lg" style={{ top: "100%", background: C.bgCard, border: `1px solid ${C.border}` }}
+                onKeyDown={(e) => {
+                  // Haut / bas : d'une recherche récente à l'autre (puis retour au champ en haut).
+                  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                  const items = [...document.querySelectorAll("[data-history-item]")];
+                  const cur = e.target.closest("[data-history-row]")?.querySelector("[data-history-item]") || e.target;
+                  const i = items.indexOf(cur);
+                  e.preventDefault(); e.stopPropagation();
+                  if (e.target.hasAttribute("data-history-clear")) { if (e.key === "ArrowUp") items[items.length - 1]?.focus(); return; }
+                  if (e.key === "ArrowDown" && i < items.length - 1) items[i + 1].focus();
+                  else if (e.key === "ArrowDown") document.querySelector("[data-history-clear]")?.focus();
+                  else if (i > 0) items[i - 1].focus();
+                  else document.querySelector("[data-search-input]")?.focus();
+                }}
                 onBlur={() => setTimeout(() => { const a = document.activeElement; if (!a?.closest?.("[data-search-history]") && a?.tagName !== "INPUT") setSearchFocused(false); }, 150)}>
                 <p className="text-[11px] font-mono px-2 py-1" style={{ color: C.inkMuted }}>RECHERCHES RÉCENTES</p>
                 {searchHistory.map((h) => (
-                  <div key={h.sig} className="flex items-center gap-1">
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => replaySearch(h)} className="flex-1 min-w-0 flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm" style={{ color: C.ink }}>
+                  <div key={h.sig} data-history-row className="flex items-center gap-1">
+                    <button data-history-item onMouseDown={(e) => e.preventDefault()} onClick={() => replaySearch(h)} className="flex-1 min-w-0 flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm" style={{ color: C.ink }}>
                       <Icon name={h.mode === "classic" ? "search" : "sparkles"} size={14} color={h.mode === "classic" ? C.inkMuted : C.amber} />
                       <span className="truncate">{h.mode === "inspire" ? `Inspiré de : ${h.seeds.map((x) => x.title).join(", ")} · ${h.type === "tv" ? "séries" : "films"}` : h.query}</span>
                     </button>
@@ -3564,7 +3585,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                     )}
                   </div>
                 ))}
-                <button onMouseDown={(e) => e.preventDefault()} onClick={clearSearchHistory} className="w-full text-left text-[11px] px-2 py-1.5" style={{ color: C.inkMuted }}>Effacer l'historique</button>
+                <button data-history-clear onMouseDown={(e) => e.preventDefault()} onClick={clearSearchHistory} className="w-full text-left text-[11px] px-2 py-1.5" style={{ color: C.inkMuted }}>Effacer l'historique</button>
               </div>
             )}
             {moodInput && (
