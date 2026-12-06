@@ -382,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-12";
+const APP_VERSION = "2026.12.06-13";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -3379,9 +3379,16 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           </button>
         </div>
         <div className="flex gap-2">
-          <input value={moodInput} onChange={(e) => setMoodInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runSearch()}
-            placeholder={searchMode === "ai" ? "Une comédie française récente avec…" : "Titre, acteur, réalisateur…"} className="flex-1 rounded-xl px-4 py-3 text-sm"
-            style={{ background: C.bgCard, border: `1px solid ${C.border}`, color: C.ink }} />
+          <div className="flex-1 relative">
+            <input value={moodInput} onChange={(e) => setMoodInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runSearch()}
+              placeholder={searchMode === "ai" ? "Une comédie française récente avec…" : "Titre, acteur, réalisateur…"} className={`w-full rounded-xl px-4 py-3 text-sm ${moodInput ? "pr-10" : ""}`}
+              style={{ background: C.bgCard, border: `1px solid ${C.border}`, color: C.ink }} />
+            {moodInput && (
+              <button onClick={() => setMoodInput("")} aria-label="Effacer la recherche" className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full">
+                <Icon name="x" size={16} color={C.inkMuted} />
+              </button>
+            )}
+          </div>
           <button onClick={runSearch} disabled={searchMode === "ai" ? moodLoading : resultsLoading} className="rounded-xl px-4 flex items-center justify-center" style={{ background: C.amber, color: "#1A1305" }} aria-label="Chercher">
             <Icon name={(searchMode === "ai" ? moodLoading : resultsLoading) ? "loader" : (searchMode === "ai" ? "sparkles" : "search")} size={18} color="#1A1305" fill={(searchMode === "ai" && !moodLoading) ? "#1A1305" : "none"} />
           </button>
@@ -3862,7 +3869,8 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           .filter(([, v]) => v && !v.done && v.pos > 60000 && v.meta && v.meta.id)
           .sort((a, b) => (b[1].at || 0) - (a[1].at || 0))
           .map(([key, v]) => ({
-            key, id: v.meta.item?.id, media_type: v.meta.item?.media_type, title: v.meta.title,
+            key, matchKey: v.meta.item?.id ? `${v.meta.item.media_type}-${v.meta.item.id}` : key,
+            id: v.meta.item?.id, media_type: v.meta.item?.media_type, title: v.meta.title,
             poster: v.meta.item?.poster_path, year: (v.meta.item?.release_date || v.meta.item?.first_air_date || "").slice(0, 4),
             note: `Reprendre vers ${formatMinutes(v.pos)}${v.dur ? ` / ${formatMinutes(v.dur)}` : ""}`, progress: v,
           }));
@@ -3886,12 +3894,14 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         ];
         const selectedTabs = drawerTabs.filter((t) => favDrawerTabs.includes(t.id));
         if (!selectedTabs.length) selectedTabs.push(drawerTabs[0]);
-        const keyOfEntry = (f) => (typeof f === "string" ? f : f.key);
+        // matchKey : titre auquel se rattache l'entrée (pour « Reprendre », un épisode compte pour sa
+        // série), afin que le cumul avec les autres listes fonctionne.
+        const keyOfEntry = (f) => (typeof f === "string" ? f : f.matchKey || f.key);
         // Cumul (ET) : titres présents dans chaque liste cochée. On garde l'entrée la plus complète
         // (avec titre / affiche) parmi les listes, l'ancien format "déjà vu" n'ayant qu'une clé.
         const activeTab = selectedTabs.length === 1 ? selectedTabs[0] : (() => {
           const keySets = selectedTabs.map((t) => new Set(t.items.map(keyOfEntry)));
-          const common = selectedTabs[0].items.map(keyOfEntry).filter((k) => keySets.every((set) => set.has(k)));
+          const common = [...new Set(selectedTabs[0].items.map(keyOfEntry))].filter((k) => keySets.every((set) => set.has(k)));
           const items = common.map((k) => {
             const all = selectedTabs.map((t) => t.items.find((f) => keyOfEntry(f) === k));
             return all.find((f) => f && typeof f === "object" && f.title) || all.find((f) => f && typeof f === "object") || { key: k, title: k };
