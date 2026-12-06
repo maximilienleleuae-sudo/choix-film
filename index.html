@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-21";
+const APP_VERSION = "2026.12.06-22";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -475,6 +475,17 @@ function openUrlInVlc(url) {
   const scheme = url.startsWith("https://") ? "https" : "http";
   window.location.href = `intent://${url.replace(/^https?:\/\//, "")}#Intent;scheme=${scheme};package=org.videolan.vlc;type=video/*;`
     + `S.browser_fallback_url=${encodeURIComponent("https://play.google.com/store/apps/details?id=org.videolan.vlc")};end`;
+}
+// Journal de lecture (diagnostic, sur l'appareil) : lancements VLC, retours, positions calculées.
+function readPlayLog() {
+  try { return JSON.parse(localStorage.getItem("ce-soir:play-log") || "[]"); } catch { return []; }
+}
+function playLog(event, data) {
+  try {
+    const list = JSON.parse(localStorage.getItem("ce-soir:play-log") || "[]");
+    list.unshift({ t: Date.now(), event, ...data });
+    localStorage.setItem("ce-soir:play-log", JSON.stringify(list.slice(0, 40)));
+  } catch {}
 }
 // APK TV v2 : VLC lancé « avec retour » (position atteinte et durée à la fermeture).
 // Méthode de lancement de VLC (APK TV) : « notype » (adresse seule, sans type MIME), la seule qui
@@ -748,6 +759,8 @@ function CeSoir() {
   // Lecture suivie (APK TV v2) : { "movie-<tmdb>" | "ep-<id IPTV>": { pos, dur, done, at } }, commun au foyer.
   const [playProgress, setPlayProgress] = useState({});
   const pendingPlayRef = useRef(null);
+  const [resumePrompt, setResumePrompt] = useState(null);
+  const [playLogView, setPlayLogView] = useState([]); // { ctx, pos } : « avance jusqu'à … dans VLC »
   const playHandlersRef = useRef({});
   const [tvKeyTest, setTvKeyTest] = useState(false); // Réglages TV : affiche le nom des touches pressées
   const tvKeyTestRef = useRef(false);
@@ -1538,12 +1551,20 @@ function CeSoir() {
 
   // Lance VLC. Sur l'APK v2, avec reprise et retour de position ; ailleurs, simple lien comme avant.
   // ctx : { key, title, kind, id, ext, fromStart, seenItem (film ou série à marquer vu), isLastEpisode }
+  // Reprise : demander à VLC de sauter à la position au lancement échoue avec ce fournisseur
+  // (« ne peut être lu »). On lance donc depuis le début et on indique où avancer dans VLC.
   function startPlayback(ctx) {
     if (!canTrackPlayback()) { openInVlc(iptvPlayer, ctx.kind, ctx.id, ctx.ext); return; }
     const prog = playProgress[ctx.key];
     const pos = !ctx.fromStart && prog && !prog.done && prog.pos > 60000 ? Math.max(0, prog.pos - 5000) : 0;
+    if (pos > 0 && !ctx.confirmed) { setResumePrompt({ ctx, pos }); return; }
+    launchPlayback(ctx, pos);
+  }
+  function launchPlayback(ctx, pos) {
     pendingPlayRef.current = { ...ctx, startedAt: Date.now(), startPos: pos };
-    tvPlayInVlc(ctx.key, iptvStreamUrl(iptvPlayer, ctx.kind, ctx.id, ctx.ext), ctx.title || "", Math.round(pos));
+    playLog("lancement", { key: ctx.key, title: ctx.title, startPos: pos, expected: ctx.expectedMs || 0, mode: vlcLaunchMode() });
+    // Position jamais transmise à VLC (0 = « depuis le début ») : c'est l'utilisateur qui avance.
+    tvPlayInVlc(ctx.key, iptvStreamUrl(iptvPlayer, ctx.kind, ctx.id, ctx.ext), ctx.title || "", 0);
   }
 
   // Fin de lecture. Avec la méthode de lancement qui marche sur la TV, VLC ne renvoie ni position
@@ -1555,6 +1576,8 @@ function CeSoir() {
     const total = dur || ctx.expectedMs || 0;
     const reached = pos > 0 ? pos : ctx.startPos + elapsed;
     const key = ctx.key;
+    playLog("fin", { key, title: ctx.title, elapsed, startPos: ctx.startPos, reached, total, pos, dur,
+      outcome: total && reached >= total * 0.9 ? "vu" : (reached > 60000 && elapsed > 60000 ? "reprise mémorisée" : "rien (trop court)") });
     if (total && reached >= total * 0.9) {
       if (key.startsWith("ep-")) {
         saveProgress(key, { pos: 0, dur: total, done: true });
@@ -1576,7 +1599,8 @@ function CeSoir() {
       showToast(`Reprise mémorisée vers ${formatMinutes(at)}`);
     }
   }
-  function onPlayResult(key, pos, dur) {
+  function onPlayResult(key, pos, dur, info) {
+    playLog("retour VLC", { key, pos, dur, info, after: pendingPlayRef.current ? Date.now() - pendingPlayRef.current.startedAt : null });
     const ctx = pendingPlayRef.current;
     if (!ctx || ctx.key !== key) return;
     // Réponse immédiate sans données (VLC n'a pas encore lu) : on attend le vrai retour dans l'appli.
@@ -1779,6 +1803,9 @@ function CeSoir() {
   }, [favDrawerOpen]);
   // Recherches récentes : à l'ouverture, sélection sur la première ; à la fermeture, retour sur
   // le bouton « horloge » (sinon la télécommande perd sa position).
+  useEffect(() => {
+    if (resumePrompt) setTimeout(() => document.querySelector("[data-resume-go]")?.focus(), 50);
+  }, [resumePrompt]);
   const historyWasOpenRef = useRef(false);
   useEffect(() => {
     if (searchFocused) setTimeout(() => (document.querySelector("[data-history-item]") || document.querySelector("[data-history-close]"))?.focus(), 50);
@@ -1855,6 +1882,7 @@ function CeSoir() {
     episodesOpen && { key: "episodes", close: () => setEpisodesOpen(false) },
     surpriseInfoOpen && { key: "surpriseInfo", close: () => setSurpriseInfoOpen(false) },
     remotesOpen && { key: "remotes", close: () => setRemotesOpen(false) },
+    resumePrompt && { key: "resumePrompt", close: () => setResumePrompt(null) },
     searchFocused && { key: "searchHistory", close: () => setSearchFocused(false) },
     surpriseMenuOpen && { key: "surpriseMenu", close: () => setSurpriseMenuOpen(false) },
     keywordDrawerOpen && { key: "keyword", close: () => setKeywordDrawerOpen(false) },
@@ -3997,6 +4025,28 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
       </div>
       )}
 
+      {resumePrompt && (
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ background: "#000000b0", zIndex: 65 }} onClick={() => setResumePrompt(null)}>
+          <div className="w-full rounded-2xl p-5" style={{ background: C.bgCard, border: `1px solid ${C.border}`, maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-display text-xl mb-1">Reprendre</h3>
+            <p className="text-sm mb-1" style={{ color: C.ink }}>{resumePrompt.ctx.title}</p>
+            <p className="text-sm mb-4" style={{ color: C.inkMuted }}>
+              VLC démarre au début : avance jusqu'à <strong style={{ color: C.amber }}>{formatMinutes(resumePrompt.pos)}</strong> (flèche droite maintenue ou barre de progression).
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button data-resume-go onClick={() => { const r = resumePrompt; setResumePrompt(null); launchPlayback(r.ctx, r.pos); }}
+                className="flex-1 rounded-full py-2.5 text-sm font-semibold" style={{ background: "#2E7D4F", color: "#fff" }}>
+                Lancer · avancer à {formatMinutes(resumePrompt.pos)}
+              </button>
+              <button onClick={() => { const r = resumePrompt; setResumePrompt(null); launchPlayback({ ...r.ctx, fromStart: true }, 0); }}
+                className="flex-1 rounded-full py-2.5 text-sm" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
+                Depuis le début
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {remotesOpen && (
         <div className="fixed inset-0 flex items-center justify-center p-4" style={{ background: "#000000b0", zIndex: 60 }} onClick={() => setRemotesOpen(false)}>
           <div className="w-full rounded-2xl p-5 overflow-y-auto" style={{ background: C.bgCard, border: `1px solid ${C.border}`, maxWidth: 900, maxHeight: "92vh" }} onClick={(e) => e.stopPropagation()}>
@@ -4627,7 +4677,31 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             {genresLoaded && <p className="text-xs mb-4" style={{ color: C.teal }}>Connectée ✓</p>}
             {!genresLoaded && <p className="text-xs mb-4" style={{ color: C.danger }}>Hors ligne — vérifie que le Worker est déployé.</p>}
 
-            {[["RÉGLAGES TECHNIQUES", [["Séries récupérées par nuit (Home Assistant)", "450", "MAX_NIGHTLY_SERIES · iptv_sync.py"], ["Pause entre deux séries", "1 s", "iptv_sync.py"], ["Demandes « Épisodes » (Home Assistant)", "toutes les minutes, puis toutes les 5 min de 17 h à 1 h une fois tout récupéré", "automatisation HA"], ["Attente max des épisodes demandés", "4 min", "index.html"], ["Rafraîchissement des épisodes", "après 7 jours", "index.html"], ["Demandes abandonnées", "après 1 h", "Worker"], ["Vu automatique (TV)", "90 % du film / de l'épisode (temps passé dans VLC)", "index.html"], ["Reprise (TV)", "position estimée, relance 30 s avant", "index.html"], ["Lancement de VLC (TV)", "adresse seule, sans type", "index.html"], ["Version lancée", "VO pour les titres étrangers, ou toujours VF", "Réglages ci-dessus"], ["Liens Prime Video / Netflix", "JustWatch, gardés 7 jours", "Worker"], ["Badge Prime de Mes listes", "TMDB, gardé 7 jours sur l'appareil", "index.html"], ["Identifiants IPTV par défaut", "secrets IPTV_SERVER / USERNAME / PASSWORD", "Cloudflare Pages"], ["Alerte mise à jour", "après 30 h sans passage réussi", "Worker"]]], ["DÉPANNAGE", [["« Home Assistant n'a pas répondu »", "Automatisation « toutes les minutes » absente ou désactivée ; voir iptv_sync.log."], ["« Épisodes introuvables »", "Série absente chez le fournisseur, ou identifiants IPTV à vérifier."], ["« Ouvrir Smarters » au lieu de « Regarder » / « Épisodes »", "Titre absent du catalogue IPTV, ou identifiants IPTV manquants."], ["VLC s'ouvre (écran noir) puis revient", "Source défectueuse : essaie un autre épisode / une autre version. Si tout coupe : une autre lecture occupe l'abonnement, attends 5 à 10 min."], ["Coupure en cours de lecture", "Augmente « Mise en cache réseau » dans VLC (3000 ms). Si ça coupe toujours au même endroit : source défectueuse."], ["Pas de sous-titres en VO", "VLC → Sous-titres → langue préférée : Français (ou VO sans sous-titres FR chez le fournisseur)."], ["Pas de « vu » ni de « Reprendre » (TV)", "Reviens dans l'app après VLC ; vérifie que l'appli TV est à jour."], ["Prime Video / Netflix s'ouvre sur l'accueil", "Lien direct introuvable : cherche le titre affiché à l'écran."], ["Identifiants IPTV à ressaisir", "Secrets IPTV_* dans Cloudflare Pages, puis redéploiement."], ["Alerte « mise à jour automatique »", "Passage de nuit en échec : journal iptv_sync.log dans Home Assistant."], ["Build de l'appli TV en échec", "Envoyer l'adresse de la page GitHub → Actions."]]]].map(([label, rows]) => (
+            <details className="mb-3 rounded-lg" style={{ background: C.bg, border: `1px solid ${C.border}` }}
+              onToggle={(e) => { if (e.currentTarget.open) setPlayLogView(readPlayLog()); }}>
+              <summary className="text-xs font-mono px-3 py-2.5 cursor-pointer" style={{ color: C.inkMuted }}>JOURNAL DE LECTURE (diagnostic)</summary>
+              <div className="px-3 pb-3">
+                <p className="text-[11px] mb-2" style={{ color: C.inkMuted }}>Les 40 derniers lancements de VLC sur cet appareil, du plus récent au plus ancien.</p>
+                {playLogView.length === 0 && <p className="text-xs" style={{ color: C.inkMuted }}>Vide.</p>}
+                {playLogView.map((l, i) => (
+                  <p key={i} className="text-[11px] font-mono py-1" style={{ color: C.ink, borderTop: `1px solid ${C.border}`, wordBreak: "break-word" }}>
+                    {new Date(l.t).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })} · <span style={{ color: C.amber }}>{l.event}</span>
+                    {l.title ? ` · ${l.title}` : ""}
+                    {l.startPos !== undefined ? ` · départ ${formatMinutes(l.startPos)}` : ""}
+                    {l.elapsed !== undefined ? ` · dans VLC ${formatMinutes(l.elapsed)}` : ""}
+                    {l.reached !== undefined ? ` · atteint ≈ ${formatMinutes(l.reached)}` : ""}
+                    {l.total ? ` / ${formatMinutes(l.total)}` : (l.expected ? ` · durée ${formatMinutes(l.expected)}` : "")}
+                    {l.outcome ? ` → ${l.outcome}` : ""}
+                    {l.event === "retour VLC" ? ` · pos ${l.pos} · durée ${l.dur} · ${l.info || "—"} · après ${l.after != null ? Math.round(l.after / 1000) + " s" : "?"}` : ""}
+                  </p>
+                ))}
+                {playLogView.length > 0 && (
+                  <button onClick={() => { try { localStorage.removeItem("ce-soir:play-log"); } catch {} setPlayLogView([]); }} className="text-[11px] mt-2" style={{ color: C.inkMuted }}>Vider le journal</button>
+                )}
+              </div>
+            </details>
+
+            {[["RÉGLAGES TECHNIQUES", [["Séries récupérées par nuit (Home Assistant)", "450", "MAX_NIGHTLY_SERIES · iptv_sync.py"], ["Pause entre deux séries", "1 s", "iptv_sync.py"], ["Demandes « Épisodes » (Home Assistant)", "toutes les minutes, puis toutes les 5 min de 17 h à 1 h une fois tout récupéré", "automatisation HA"], ["Attente max des épisodes demandés", "4 min", "index.html"], ["Rafraîchissement des épisodes", "après 7 jours", "index.html"], ["Demandes abandonnées", "après 1 h", "Worker"], ["Vu automatique (TV)", "90 % du film / de l'épisode (temps passé dans VLC)", "index.html"], ["Reprise (TV)", "position estimée (temps passé dans VLC), VLC démarre au début et on avance à la main", "index.html"], ["Lancement de VLC (TV)", "adresse seule, sans type", "index.html"], ["Version lancée", "VO pour les titres étrangers, ou toujours VF", "Réglages ci-dessus"], ["Liens Prime Video / Netflix", "JustWatch, gardés 7 jours", "Worker"], ["Badge Prime de Mes listes", "TMDB, gardé 7 jours sur l'appareil", "index.html"], ["Identifiants IPTV par défaut", "secrets IPTV_SERVER / USERNAME / PASSWORD", "Cloudflare Pages"], ["Alerte mise à jour", "après 30 h sans passage réussi", "Worker"]]], ["DÉPANNAGE", [["« Home Assistant n'a pas répondu »", "Automatisation « toutes les minutes » absente ou désactivée ; voir iptv_sync.log."], ["« Épisodes introuvables »", "Série absente chez le fournisseur, ou identifiants IPTV à vérifier."], ["« Ouvrir Smarters » au lieu de « Regarder » / « Épisodes »", "Titre absent du catalogue IPTV, ou identifiants IPTV manquants."], ["VLC s'ouvre (écran noir) puis revient", "Source défectueuse : essaie un autre épisode / une autre version. Si tout coupe : une autre lecture occupe l'abonnement, attends 5 à 10 min."], ["Coupure en cours de lecture", "Augmente « Mise en cache réseau » dans VLC (3000 ms). Si ça coupe toujours au même endroit : source défectueuse."], ["Pas de sous-titres en VO", "VLC → Sous-titres → langue préférée : Français (ou VO sans sous-titres FR chez le fournisseur)."], ["Pas de « vu » ni de « Reprendre » (TV)", "Reviens dans l'app après VLC ; vérifie que l'appli TV est à jour."], ["Prime Video / Netflix s'ouvre sur l'accueil", "Lien direct introuvable : cherche le titre affiché à l'écran."], ["Identifiants IPTV à ressaisir", "Secrets IPTV_* dans Cloudflare Pages, puis redéploiement."], ["Alerte « mise à jour automatique »", "Passage de nuit en échec : journal iptv_sync.log dans Home Assistant."], ["Build de l'appli TV en échec", "Envoyer l'adresse de la page GitHub → Actions."]]]].map(([label, rows]) => (
               <details key={label} className="mb-3 rounded-lg" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
                 <summary className="text-xs font-mono px-3 py-2.5 cursor-pointer" style={{ color: C.inkMuted }}>{label}</summary>
                 <div className="px-3 pb-3">
