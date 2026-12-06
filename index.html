@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-20";
+const APP_VERSION = "2026.12.06-21";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -4104,6 +4104,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         const resumeTab = {
           id: "reprendre", label: "Reprendre", icon: "play", color: "#7EE0A6", dark: "#0A1B0D", items: resumeItems,
           onRemove: (key) => { saveProgress(key, null); showToast("Retiré de « Reprendre »"); }, removeLabel: "Oublier", removeIcon: "x",
+          extraAction: { label: "Depuis le début", run: (f) => {
+            const m = f.progress.meta;
+            setFavDrawerOpen(false);
+            startPlayback({ key: f.key, title: m.title, kind: m.kind, id: m.id, ext: m.ext, expectedMs: m.expectedMs, isLastEpisode: m.isLastEpisode, seenItem: m.item, fromStart: true });
+          } },
           onOpen: (f) => {
             const m = f.progress.meta;
             setFavDrawerOpen(false);
@@ -4233,6 +4238,9 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                     </p>
                   </div>
                   </button>
+                  {activeTab.extraAction && (
+                    <button onClick={() => activeTab.extraAction.run(f)} className="p-2 text-xs shrink-0" style={{ color: C.ink }}>{activeTab.extraAction.label}</button>
+                  )}
                   {activeTab.onRemove && (
                     <button onClick={() => activeTab.onRemove(f.key)} aria-label={activeTab.removeLabel || "Retirer"} className="p-2 flex items-center gap-1 text-xs" style={{ color: C.inkMuted }}>
                       <Icon name={activeTab.removeIcon || "trash"} size={15} color={C.inkMuted} />{activeTab.removeLabel ? ` ${activeTab.removeLabel}` : ""}
@@ -5069,17 +5077,25 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                                       const prog = playProgress[`ep-${ep.id}`];
                                       const done = !!prog?.done;
                                       const resumeAt = prog && !done && prog.pos > 60000 ? prog.pos : 0;
+                                      const playEpisode = (fromStart) => startPlayback({ key: `ep-${ep.id}`, title: `${title} · S${curSeason.num}E${ep.n}`, kind: "series", id: ep.id, ext: ep.ext, seenItem: detailPayload, isLastEpisode: lastEp && lastEp.id === ep.id, fromStart,
+                                        expectedMs: (() => { const m = String(ep.d || "").match(/^(\d+):(\d+)(?::(\d+))?$/); if (m) return m[3] !== undefined ? ((+m[1]) * 3600 + (+m[2]) * 60 + (+m[3])) * 1000 : ((+m[1]) * 60 + (+m[2])) * 1000; return ((d.episode_run_time || [])[0] || 0) * 60000; })() });
                                       return (
-                                        <button key={ep.id} data-tv-episode={i === firstTodo ? "" : undefined}
-                                          onClick={() => startPlayback({ key: `ep-${ep.id}`, title: `${title} · S${curSeason.num}E${ep.n}`, kind: "series", id: ep.id, ext: ep.ext, seenItem: detailPayload, isLastEpisode: lastEp && lastEp.id === ep.id,
-                                            expectedMs: (() => { const m = String(ep.d || "").match(/^(\d+):(\d+)(?::(\d+))?$/); if (m) return m[3] !== undefined ? ((+m[1]) * 3600 + (+m[2]) * 60 + (+m[3])) * 1000 : ((+m[1]) * 60 + (+m[2])) * 1000; return ((d.episode_run_time || [])[0] || 0) * 60000; })() })}
-                                          className="w-full rounded-lg px-3 py-2 text-left text-sm flex items-center gap-3" style={{ background: C.bgCard, color: done ? C.inkMuted : C.ink }}>
+                                        <div key={ep.id} className="flex items-center gap-1.5">
+                                        <button data-tv-episode={i === firstTodo ? "" : undefined}
+                                          onClick={() => playEpisode(false)}
+                                          className="flex-1 min-w-0 rounded-lg px-3 py-2 text-left text-sm flex items-center gap-3" style={{ background: C.bgCard, color: done ? C.inkMuted : C.ink }}>
                                           <span className="font-mono text-xs shrink-0" style={{ color: C.amber }}>É{ep.n}</span>
                                           <span className="flex-1 truncate">{(ep.t || "").replace(/^.*?S\d+\s*E\d+\s*[-–:]?\s*/i, "") || `Épisode ${ep.n}`}</span>
                                           {resumeAt > 0 && <span className="font-mono text-[11px] shrink-0" style={{ color: C.amber }}>▶ {formatMinutes(resumeAt)}</span>}
                                           {done && <span className="text-xs shrink-0" style={{ color: C.teal }}>✓ vu</span>}
                                           {!done && !resumeAt && ep.d && <span className="font-mono text-[11px] shrink-0" style={{ color: C.inkMuted }}>{String(ep.d).replace(/^00:/, "")}</span>}
                                         </button>
+                                        {(resumeAt > 0 || done) && (
+                                          <button onClick={() => playEpisode(true)} className="shrink-0 rounded-lg px-3 py-2 text-xs" style={{ background: C.bgCard, color: C.ink }}>
+                                            Depuis le début
+                                          </button>
+                                        )}
+                                        </div>
                                       );
                                     });
                                   })()}
