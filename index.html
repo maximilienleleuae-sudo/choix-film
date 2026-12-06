@@ -382,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-10";
+const APP_VERSION = "2026.12.06-11";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -4182,6 +4182,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               <h3 className="font-display text-xl">Réglages</h3>
               <button onClick={() => setSettingsOpen(false)} aria-label="Fermer" className="p-2 -mr-2"><Icon name="x" size={20} color={C.inkMuted} /></button>
             </div>
+            <p className="font-display text-lg mb-3 mt-1" style={{ color: C.amber }}>Profil</p>
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>QUI ES-TU ?</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
               {identityAuto
@@ -4212,51 +4213,8 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               </>
             )}
 
-            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>MISES À JOUR AUTOMATIQUES</label>
-            <div className="mb-4">
-              {(!syncStatus || !Object.keys(syncStatus).length) && <p className="text-xs" style={{ color: C.inkMuted }}>Aucune mise à jour automatique n'a encore été signalée par n8n.</p>}
-              {Object.entries(syncStatus || {}).map(([source, st]) => {
-                const hours = (Date.now() - st.at) / 3600000;
-                const ok = hours <= 30;
-                return (
-                  <p key={source} className="text-xs mb-1" style={{ color: ok ? C.teal : C.danger }}>
-                    {ok ? "✓" : "⚠️"} {SYNC_LABELS[source] || source} : dernier succès il y a {formatSince(hours)}{st.summary ? ` · ${st.summary}` : ""}
-                  </p>
-                );
-              })}
-            </div>
 
-            {!IN_TV_APK && (
-              <>
-                <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>MODE TV (TEST)</label>
-                <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
-                  Affiche l'interface de l'appli TV sur cet appareil. Clavier : flèches = croix de la télécommande, Entrée = OK, Échap = Retour. Rendu le plus fidèle : fenêtre d'environ 960 × 540 (ou zoom du navigateur à 200 %).
-                </p>
-                <button onClick={() => { try { localStorage.setItem("ce-soir:tv-mode", TV_SIMULATED ? "0" : "1"); } catch {} window.location.reload(); }}
-                  className="w-full text-center text-sm py-2.5 rounded-lg mb-4"
-                  style={{ background: TV_SIMULATED ? C.amber : C.bg, color: TV_SIMULATED ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
-                  {TV_SIMULATED ? "Mode TV activé · désactiver" : "Activer le mode TV"}
-                </button>
-              </>
-            )}
-
-            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>TÉLÉCOMMANDES</label>
-            {IS_TV_APP && (
-              <>
-                <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
-                  Active le test, puis appuie sur une touche de la télécommande (lecture, couleur, chiffre…) : son nom s'affiche en bas de l'écran. Note les noms pour choisir ensuite ce que fait chaque touche.
-                </p>
-                <button onClick={() => setTvKeyTest((v) => !v)} className="w-full text-center text-sm py-2.5 rounded-lg mb-2"
-                  style={{ background: tvKeyTest ? C.amber : C.bg, color: tvKeyTest ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
-                  {tvKeyTest ? "Test des touches : activé" : "Tester les touches"}
-                </button>
-              </>
-            )}
-            <button onClick={() => setRemotesOpen(true)} className="w-full text-center text-sm py-2.5 rounded-lg mb-4"
-              style={{ background: C.bg, color: C.ink, border: `1px solid ${C.border}` }}>
-              Voir les télécommandes (Google TV, Freebox)
-            </button>
-
+            <p className="font-display text-lg mb-3 mt-1" style={{ color: C.amber }}>Lecture</p>
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>LECTURE IPTV (VLC)</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
               Pour lancer films et épisodes IPTV directement dans VLC. Remplis automatiquement depuis la configuration du site (Cloudflare) quand ils manquent sur l'appareil.
@@ -4318,6 +4276,65 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               {includeAdult ? "Contenu adulte activé — désactiver" : "Activer le contenu adulte"}
             </button>
 
+
+            <p className="font-display text-lg mb-3 mt-1" style={{ color: C.amber }}>Télévision</p>
+            {!IN_TV_APK && (
+              <>
+                <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>MODE TV (TEST)</label>
+                <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
+                  Affiche l'interface de l'appli TV sur cet appareil. Clavier : flèches = croix de la télécommande, Entrée = OK, Échap = Retour. Rendu le plus fidèle : fenêtre d'environ 960 × 540 (ou zoom du navigateur à 200 %).
+                </p>
+                <button onClick={() => { try { localStorage.setItem("ce-soir:tv-mode", TV_SIMULATED ? "0" : "1"); } catch {} window.location.reload(); }}
+                  className="w-full text-center text-sm py-2.5 rounded-lg mb-4"
+                  style={{ background: TV_SIMULATED ? C.amber : C.bg, color: TV_SIMULATED ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
+                  {TV_SIMULATED ? "Mode TV activé · désactiver" : "Activer le mode TV"}
+                </button>
+              </>
+            )}
+
+            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>TÉLÉCOMMANDES</label>
+            {IS_TV_APP && (
+              <>
+                <p className="text-xs mb-2" style={{ color: C.inkMuted }}>
+                  Active le test, puis appuie sur une touche de la télécommande (lecture, couleur, chiffre…) : son nom s'affiche en bas de l'écran. Note les noms pour choisir ensuite ce que fait chaque touche.
+                </p>
+                <button onClick={() => setTvKeyTest((v) => !v)} className="w-full text-center text-sm py-2.5 rounded-lg mb-2"
+                  style={{ background: tvKeyTest ? C.amber : C.bg, color: tvKeyTest ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
+                  {tvKeyTest ? "Test des touches : activé" : "Tester les touches"}
+                </button>
+              </>
+            )}
+            <button onClick={() => setRemotesOpen(true)} className="w-full text-center text-sm py-2.5 rounded-lg mb-4"
+              style={{ background: C.bg, color: C.ink, border: `1px solid ${C.border}` }}>
+              Voir les télécommandes (Google TV, Freebox)
+            </button>
+
+
+            <p className="font-display text-lg mb-3 mt-1" style={{ color: C.amber }}>Système</p>
+            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>MISES À JOUR AUTOMATIQUES</label>
+            <div className="mb-4">
+              {(!syncStatus || !Object.keys(syncStatus).length) && <p className="text-xs" style={{ color: C.inkMuted }}>Aucune mise à jour automatique n'a encore été signalée par n8n.</p>}
+              {Object.entries(syncStatus || {}).map(([source, st]) => {
+                const hours = (Date.now() - st.at) / 3600000;
+                const ok = hours <= 30;
+                return (
+                  <p key={source} className="text-xs mb-1" style={{ color: ok ? C.teal : C.danger }}>
+                    {ok ? "✓" : "⚠️"} {SYNC_LABELS[source] || source} : dernier succès il y a {formatSince(hours)}{st.summary ? ` · ${st.summary}` : ""}
+                  </p>
+                );
+              })}
+            </div>
+
+            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>VERSION DE L'APP</label>
+            <p className="text-xs mb-4" style={{ color: C.ink }}>
+              {APP_VERSION}{newerVersion ? <span style={{ color: C.amber }}> · version {newerVersion} en ligne, ferme et rouvre l'app</span> : <span style={{ color: C.teal }}> · à jour</span>}
+            </p>
+
+            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>CONNEXION TMDB</label>
+            <p className="text-xs mb-1" style={{ color: C.inkMuted }}>La clé TMDB est gérée côté serveur (Worker Cloudflare) — rien à saisir ici.</p>
+            {genresLoaded && <p className="text-xs mb-4" style={{ color: C.teal }}>Connectée ✓</p>}
+            {!genresLoaded && <p className="text-xs mb-4" style={{ color: C.danger }}>Hors ligne — vérifie que le Worker est déployé.</p>}
+
             {[["RÉGLAGES TECHNIQUES", [["Séries récupérées par nuit (Home Assistant)", "450", "MAX_NIGHTLY_SERIES · iptv_sync.py"], ["Pause entre deux séries", "1 s", "iptv_sync.py"], ["Demandes « Épisodes » (Home Assistant)", "toutes les minutes, puis toutes les 5 min de 17 h à 1 h une fois tout récupéré", "automatisation HA"], ["Attente max des épisodes demandés", "4 min", "index.html"], ["Rafraîchissement des épisodes", "après 7 jours", "index.html"], ["Demandes abandonnées", "après 1 h", "Worker"], ["Vu automatique (TV)", "90 % du film / de l'épisode (temps passé dans VLC)", "index.html"], ["Reprise (TV)", "position estimée, relance 30 s avant", "index.html"], ["Lancement de VLC (TV)", "adresse seule, sans type", "index.html"], ["Version lancée", "VO pour les titres étrangers, ou toujours VF", "Réglages ci-dessus"], ["Liens Prime Video / Netflix", "JustWatch, gardés 7 jours", "Worker"], ["Badge Prime de Mes listes", "TMDB, gardé 7 jours sur l'appareil", "index.html"], ["Identifiants IPTV par défaut", "secrets IPTV_SERVER / USERNAME / PASSWORD", "Cloudflare Pages"], ["Alerte mise à jour", "après 30 h sans passage réussi", "Worker"]]], ["DÉPANNAGE", [["« Home Assistant n'a pas répondu »", "Automatisation « toutes les minutes » absente ou désactivée ; voir iptv_sync.log."], ["« Épisodes introuvables »", "Série absente chez le fournisseur, ou identifiants IPTV à vérifier."], ["« Ouvrir Smarters » au lieu de « Regarder » / « Épisodes »", "Titre absent du catalogue IPTV, ou identifiants IPTV manquants."], ["VLC s'ouvre (écran noir) puis revient", "Source défectueuse : essaie un autre épisode / une autre version. Si tout coupe : une autre lecture occupe l'abonnement, attends 5 à 10 min."], ["Coupure en cours de lecture", "Augmente « Mise en cache réseau » dans VLC (3000 ms). Si ça coupe toujours au même endroit : source défectueuse."], ["Pas de sous-titres en VO", "VLC → Sous-titres → langue préférée : Français (ou VO sans sous-titres FR chez le fournisseur)."], ["Pas de « vu » ni de « Reprendre » (TV)", "Reviens dans l'app après VLC ; vérifie que l'appli TV est à jour."], ["Prime Video / Netflix s'ouvre sur l'accueil", "Lien direct introuvable : cherche le titre affiché à l'écran."], ["Identifiants IPTV à ressaisir", "Secrets IPTV_* dans Cloudflare Pages, puis redéploiement."], ["Alerte « mise à jour automatique »", "Passage de nuit en échec : journal iptv_sync.log dans Home Assistant."], ["Build de l'appli TV en échec", "Envoyer l'adresse de la page GitHub → Actions."]]]].map(([label, rows]) => (
               <details key={label} className="mb-3 rounded-lg" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
                 <summary className="text-xs font-mono px-3 py-2.5 cursor-pointer" style={{ color: C.inkMuted }}>{label}</summary>
@@ -4332,16 +4349,8 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               </details>
             ))}
 
-            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>VERSION DE L'APP</label>
-            <p className="text-xs mb-4" style={{ color: C.ink }}>
-              {APP_VERSION}{newerVersion ? <span style={{ color: C.amber }}> · version {newerVersion} en ligne, ferme et rouvre l'app</span> : <span style={{ color: C.teal }}> · à jour</span>}
-            </p>
 
-            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>CONNEXION TMDB</label>
-            <p className="text-xs mb-1" style={{ color: C.inkMuted }}>La clé TMDB est gérée côté serveur (Worker Cloudflare) — rien à saisir ici.</p>
-            {genresLoaded && <p className="text-xs mb-4" style={{ color: C.teal }}>Connectée ✓</p>}
-            {!genresLoaded && <p className="text-xs mb-4" style={{ color: C.danger }}>Hors ligne — vérifie que le Worker est déployé.</p>}
-
+            <p className="font-display text-lg mb-3 mt-1" style={{ color: C.amber }}>Données</p>
             <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>HISTORIQUE NETFLIX (export CSV)</label>
             <p className="text-xs mb-2" style={{ color: C.inkMuted }}>Un historique par défaut est déjà chargé depuis le site. Importer un fichier ci-dessous le remplace.</p>
             <label className="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm mb-1 cursor-pointer" style={{ background: C.bg, border: `1px dashed ${C.border}`, color: C.ink }}>
@@ -4371,6 +4380,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             <button onClick={resetSeenAndFavorites} className="w-full text-center text-xs py-2.5 rounded-lg" style={{ color: C.danger, border: `1px solid ${C.border}` }}>
               Réinitialiser « déjà vu » et sélection
             </button>
+
           </div>
         </div>
       )}
