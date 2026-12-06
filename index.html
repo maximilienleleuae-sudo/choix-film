@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-22";
+const APP_VERSION = "2026.12.06-23";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -493,9 +493,14 @@ function playLog(event, data) {
 function vlcLaunchMode() {
   return "notype";
 }
-function tvPlayInVlc(id, url, title, pos) {
+// APK 3+ : VLC reprend seul (son historique mémorise la position exacte) ; aucun extra par défaut,
+// « +fs » force la lecture depuis le début.
+function vlcSelfResume() {
+  try { const br = window.QuoiRegarderTV; return !!br && typeof br.apiLevel === "function" && Number(br.apiLevel()) >= 3; } catch { return false; }
+}
+function tvPlayInVlc(id, url, title, pos, flags) {
   const br = window.QuoiRegarderTV;
-  if (typeof br.playInVlcMode === "function") br.playInVlcMode(id, url, title || "", String(pos || 0), vlcLaunchMode());
+  if (typeof br.playInVlcMode === "function") br.playInVlcMode(id, url, title || "", String(pos || 0), vlcLaunchMode() + (flags || ""));
   else br.playInVlc(id, url, title || "", String(pos || 0));
 }
 function canTrackPlayback() {
@@ -1556,15 +1561,33 @@ function CeSoir() {
   function startPlayback(ctx) {
     if (!canTrackPlayback()) { openInVlc(iptvPlayer, ctx.kind, ctx.id, ctx.ext); return; }
     const prog = playProgress[ctx.key];
+    if (vlcSelfResume()) {
+      // VLC reprend seul là où il s'était arrêté (position mémorisée par l'app = estimation).
+      const start = !ctx.fromStart && prog && !prog.done && prog.pos > 60000 ? prog.pos : 0;
+      launchPlayback({ ...ctx, selfResume: true }, start, ctx.fromStart ? "+fs" : "");
+      return;
+    }
     const pos = !ctx.fromStart && prog && !prog.done && prog.pos > 60000 ? Math.max(0, prog.pos - 5000) : 0;
     if (pos > 0 && !ctx.confirmed) { setResumePrompt({ ctx, pos }); return; }
     launchPlayback(ctx, pos);
   }
-  function launchPlayback(ctx, pos) {
+  function launchPlayback(ctx, pos, flags) {
     pendingPlayRef.current = { ...ctx, startedAt: Date.now(), startPos: pos };
-    playLog("lancement", { key: ctx.key, title: ctx.title, startPos: pos, expected: ctx.expectedMs || 0, mode: vlcLaunchMode() });
-    // Position jamais transmise à VLC (0 = « depuis le début ») : c'est l'utilisateur qui avance.
-    tvPlayInVlc(ctx.key, iptvStreamUrl(iptvPlayer, ctx.kind, ctx.id, ctx.ext), ctx.title || "", 0);
+    playLog("lancement", { key: ctx.key, title: ctx.title, startPos: pos, expected: ctx.expectedMs || 0, mode: vlcLaunchMode() + (flags || "") + (ctx.selfResume ? " (reprise VLC)" : "") });
+    // Position jamais transmise à VLC : soit VLC reprend seul (APK 3+), soit l'utilisateur avance.
+    tvPlayInVlc(ctx.key, iptvStreamUrl(iptvPlayer, ctx.kind, ctx.id, ctx.ext), ctx.title || "", 0, flags);
+  }
+  // Retour dans l'appli. Reprise par VLC revenue très vite (< 25 s) : la reprise a échoué
+  // (« ne peut être lu ») → relance automatique depuis le début, une seule fois.
+  function onReturn(ctx) {
+    const elapsed = Date.now() - ctx.startedAt;
+    if (ctx.selfResume && ctx.startPos > 0 && !ctx.retried && elapsed < 25000) {
+      playLog("échec reprise", { key: ctx.key, title: ctx.title, elapsed });
+      showToast("Reprise impossible : lecture depuis le début");
+      launchPlayback({ ...ctx, retried: true, startPos: 0 }, 0, "+fs");
+      return;
+    }
+    finishPlayback(ctx, 0, 0);
   }
 
   // Fin de lecture. Avec la méthode de lancement qui marche sur la TV, VLC ne renvoie ni position
@@ -1622,7 +1645,7 @@ function CeSoir() {
       const visible = document.visibilityState === "visible" && (!document.hasFocus || document.hasFocus());
       if (ctx && visible && gap > 8000 && now - ctx.startedAt > 15000) {
         pendingPlayRef.current = null;
-        finishPlayback(ctx, 0, 0);
+        playHandlersRef.current.onReturn(ctx);
       }
     };
     const id = setInterval(tick, 2000);
@@ -1630,13 +1653,13 @@ function CeSoir() {
     let wasHidden = false;
     const back = () => {
       const ctx = pendingPlayRef.current;
-      if (!ctx || Date.now() - ctx.startedAt <= 15000) return;
+      if (!ctx || Date.now() - ctx.startedAt <= (ctx.selfResume && ctx.startPos > 0 && !ctx.retried ? 3000 : 15000)) return;
       // Petit délai : on vérifie que l'appli est toujours au premier plan (et pas un simple
       // passage éclair pendant que VLC démarre).
       setTimeout(() => {
         if (pendingPlayRef.current !== ctx || document.visibilityState !== "visible") return;
         pendingPlayRef.current = null;
-        finishPlayback(ctx, 0, 0);
+        playHandlersRef.current.onReturn(ctx);
       }, 2500);
     };
     const onVisible = () => {
@@ -1655,7 +1678,7 @@ function CeSoir() {
       window.removeEventListener("blur", onBlur);
     };
   }, []);
-  playHandlersRef.current = { onPlayResult };
+  playHandlersRef.current = { onPlayResult, onReturn };
   useEffect(() => {
     window.__tvPlayResult = (key, pos, dur, info) => playHandlersRef.current.onPlayResult(String(key), Number(pos) || 0, Number(dur) || 0, String(info || ""));
     return () => { delete window.__tvPlayResult; };
@@ -4701,7 +4724,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               </div>
             </details>
 
-            {[["RÉGLAGES TECHNIQUES", [["Séries récupérées par nuit (Home Assistant)", "450", "MAX_NIGHTLY_SERIES · iptv_sync.py"], ["Pause entre deux séries", "1 s", "iptv_sync.py"], ["Demandes « Épisodes » (Home Assistant)", "toutes les minutes, puis toutes les 5 min de 17 h à 1 h une fois tout récupéré", "automatisation HA"], ["Attente max des épisodes demandés", "4 min", "index.html"], ["Rafraîchissement des épisodes", "après 7 jours", "index.html"], ["Demandes abandonnées", "après 1 h", "Worker"], ["Vu automatique (TV)", "90 % du film / de l'épisode (temps passé dans VLC)", "index.html"], ["Reprise (TV)", "position estimée (temps passé dans VLC), VLC démarre au début et on avance à la main", "index.html"], ["Lancement de VLC (TV)", "adresse seule, sans type", "index.html"], ["Version lancée", "VO pour les titres étrangers, ou toujours VF", "Réglages ci-dessus"], ["Liens Prime Video / Netflix", "JustWatch, gardés 7 jours", "Worker"], ["Badge Prime de Mes listes", "TMDB, gardé 7 jours sur l'appareil", "index.html"], ["Identifiants IPTV par défaut", "secrets IPTV_SERVER / USERNAME / PASSWORD", "Cloudflare Pages"], ["Alerte mise à jour", "après 30 h sans passage réussi", "Worker"]]], ["DÉPANNAGE", [["« Home Assistant n'a pas répondu »", "Automatisation « toutes les minutes » absente ou désactivée ; voir iptv_sync.log."], ["« Épisodes introuvables »", "Série absente chez le fournisseur, ou identifiants IPTV à vérifier."], ["« Ouvrir Smarters » au lieu de « Regarder » / « Épisodes »", "Titre absent du catalogue IPTV, ou identifiants IPTV manquants."], ["VLC s'ouvre (écran noir) puis revient", "Source défectueuse : essaie un autre épisode / une autre version. Si tout coupe : une autre lecture occupe l'abonnement, attends 5 à 10 min."], ["Coupure en cours de lecture", "Augmente « Mise en cache réseau » dans VLC (3000 ms). Si ça coupe toujours au même endroit : source défectueuse."], ["Pas de sous-titres en VO", "VLC → Sous-titres → langue préférée : Français (ou VO sans sous-titres FR chez le fournisseur)."], ["Pas de « vu » ni de « Reprendre » (TV)", "Reviens dans l'app après VLC ; vérifie que l'appli TV est à jour."], ["Prime Video / Netflix s'ouvre sur l'accueil", "Lien direct introuvable : cherche le titre affiché à l'écran."], ["Identifiants IPTV à ressaisir", "Secrets IPTV_* dans Cloudflare Pages, puis redéploiement."], ["Alerte « mise à jour automatique »", "Passage de nuit en échec : journal iptv_sync.log dans Home Assistant."], ["Build de l'appli TV en échec", "Envoyer l'adresse de la page GitHub → Actions."]]]].map(([label, rows]) => (
+            {[["RÉGLAGES TECHNIQUES", [["Séries récupérées par nuit (Home Assistant)", "450", "MAX_NIGHTLY_SERIES · iptv_sync.py"], ["Pause entre deux séries", "1 s", "iptv_sync.py"], ["Demandes « Épisodes » (Home Assistant)", "toutes les minutes, puis toutes les 5 min de 17 h à 1 h une fois tout récupéré", "automatisation HA"], ["Attente max des épisodes demandés", "4 min", "index.html"], ["Rafraîchissement des épisodes", "après 7 jours", "index.html"], ["Demandes abandonnées", "après 1 h", "Worker"], ["Vu automatique (TV)", "90 % du film / de l'épisode (temps passé dans VLC)", "index.html"], ["Reprise (TV)", "par VLC (son historique) avec l'appli TV 3+, relance depuis le début si échec en moins de 25 s ; sinon avance à la main", "index.html"], ["Lancement de VLC (TV)", "adresse seule, sans type", "index.html"], ["Version lancée", "VO pour les titres étrangers, ou toujours VF", "Réglages ci-dessus"], ["Liens Prime Video / Netflix", "JustWatch, gardés 7 jours", "Worker"], ["Badge Prime de Mes listes", "TMDB, gardé 7 jours sur l'appareil", "index.html"], ["Identifiants IPTV par défaut", "secrets IPTV_SERVER / USERNAME / PASSWORD", "Cloudflare Pages"], ["Alerte mise à jour", "après 30 h sans passage réussi", "Worker"]]], ["DÉPANNAGE", [["« Home Assistant n'a pas répondu »", "Automatisation « toutes les minutes » absente ou désactivée ; voir iptv_sync.log."], ["« Épisodes introuvables »", "Série absente chez le fournisseur, ou identifiants IPTV à vérifier."], ["« Ouvrir Smarters » au lieu de « Regarder » / « Épisodes »", "Titre absent du catalogue IPTV, ou identifiants IPTV manquants."], ["VLC s'ouvre (écran noir) puis revient", "Source défectueuse : essaie un autre épisode / une autre version. Si tout coupe : une autre lecture occupe l'abonnement, attends 5 à 10 min."], ["Pause qui ne repart pas / coupure", "VLC → Avancé : « Mise en cache réseau » 5000 ms et option libVLC --http-reconnect. Si ça coupe toujours au même endroit : source défectueuse."], ["Pas de reprise (TV)", "VLC → Vidéo → « Reprendre la lecture » et Interface → historique activés ; appli TV à jour (3+)."], ["Pas de sous-titres en VO", "VLC → Sous-titres → langue préférée : Français (ou VO sans sous-titres FR chez le fournisseur)."], ["Pas de « vu » ni de « Reprendre » (TV)", "Reviens dans l'app après VLC ; vérifie que l'appli TV est à jour."], ["Prime Video / Netflix s'ouvre sur l'accueil", "Lien direct introuvable : cherche le titre affiché à l'écran."], ["Identifiants IPTV à ressaisir", "Secrets IPTV_* dans Cloudflare Pages, puis redéploiement."], ["Alerte « mise à jour automatique »", "Passage de nuit en échec : journal iptv_sync.log dans Home Assistant."], ["Build de l'appli TV en échec", "Envoyer l'adresse de la page GitHub → Actions."]]]].map(([label, rows]) => (
               <details key={label} className="mb-3 rounded-lg" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
                 <summary className="text-xs font-mono px-3 py-2.5 cursor-pointer" style={{ color: C.inkMuted }}>{label}</summary>
                 <div className="px-3 pb-3">

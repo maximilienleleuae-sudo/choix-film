@@ -180,6 +180,12 @@ public class MainActivity extends Activity {
         }
 
         /** mode : "player" (lecteur VLC direct), "start" (VLC choisit), "notype" (sans type MIME). */
+        // Niveau du pont : 3 = VLC gère seul la reprise (aucun extra par défaut, « +fs » = depuis le début).
+        @JavascriptInterface
+        public int apiLevel() {
+            return 3;
+        }
+
         @JavascriptInterface
         public void playInVlcMode(final String id, final String url, final String title, final String positionMs, final String mode) {
             if (!"choix-film.pages.dev".equals(currentHost) || url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
@@ -278,19 +284,18 @@ public class MainActivity extends Activity {
         long pos = 0;
         try { pos = Long.parseLong(positionMs); } catch (Exception ignored) { }
         Intent i = new Intent(Intent.ACTION_VIEW);
-        if ("notype".equals(mode)) i.setData(Uri.parse(url));
+        if (mode == null) mode = "notype";
+        String base = mode.split("\\+")[0];
+        if ("notype".equals(base)) i.setData(Uri.parse(url));
         else i.setDataAndType(Uri.parse(url), "video/*");
         if (title != null && !title.isEmpty()) i.putExtra("title", title);
-        // Position décidée par l'app (reprise ou début), pas par l'historique de VLC :
-        // « from_start » empêche VLC de reprendre de lui-même là où il s'était arrêté.
-        if (pos > 0) {
-            i.putExtra("position", pos);
-            i.putExtra("from_start", false);
-        } else {
-            i.putExtra("from_start", true);
-        }
+        // Extras pilotés par le site (sans réinstaller l'appli) : le mode peut contenir
+        // « +fs » (ajouter from_start) et « +nopos » (ne pas transmettre la position).
+        // Sur le Google TV Streamer, from_start avec la méthode « notype » donne un écran noir.
+        if (pos > 0 && !mode.contains("+nopos")) i.putExtra("position", pos);
+        if (mode.contains("+fs")) i.putExtra("from_start", pos <= 0);
         pendingPlayId = id;
-        if ("player".equals(mode)) {
+        if ("player".equals(base)) {
             i.setComponent(new ComponentName("org.videolan.vlc", "org.videolan.vlc.gui.video.VideoPlayerActivity"));
             try {
                 startActivityForResult(i, REQUEST_VLC);
