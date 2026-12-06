@@ -34,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(HERE, "iptv_sync.config.json")
 LOG_FILE = os.path.join(HERE, "iptv_sync.log")
 QUEUE_LOCK = os.path.join(HERE, "iptv_sync.queue.lock")
+MINUTE_FILE = os.path.join(HERE, "iptv_sync.derniere-minute.txt")  # dernier passage « chaque minute »
 # Appels « épisodes » par nuit : séries de nos listes, puis un lot du catalogue (jamais vues, puis
 # les plus anciennes). Plafonné pour ménager le serveur IPTV (~4 % du catalogue par nuit).
 MAX_NIGHTLY_SERIES = 450
@@ -219,6 +220,12 @@ def run_queue(cfg):
     if os.path.exists(QUEUE_LOCK) and time.time() - os.path.getmtime(QUEUE_LOCK) < 600:
         return  # passage précédent encore en cours
     queue = worker(cfg, "/shared/iptv-episodes-queue").get("queue") or []
+    # Trace du dernier passage (sans remplir le journal) : prouve que l'automatisation tourne.
+    try:
+        with open(MINUTE_FILE, "w", encoding="utf-8") as f:
+            f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} — {len(queue)} demande(s) en attente\n")
+    except OSError:
+        pass
     if not queue:
         return
     open(QUEUE_LOCK, "w").close()
