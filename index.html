@@ -382,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-15";
+const APP_VERSION = "2026.12.06-16";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -769,7 +769,10 @@ function CeSoir() {
   // « S'inspirer » (Mes listes) : titres cochés comme source d'inspiration pour une recherche IA.
   const [inspireMode, setInspireMode] = useState(false);
   const [inspireSel, setInspireSel] = useState({}); // { "movie-123": { id, media_type, title, year } }
-  const [inspireType, setInspireType] = useState("movie"); // Réglages : schéma des 2 télécommandes
+  const [inspireType, setInspireType] = useState("movie");
+  // Recherches récentes (par personne, partagées entre ses appareils via le Worker).
+  const [searchHistory, setSearchHistory] = useState([]);
+  const [searchFocused, setSearchFocused] = useState(false); // Réglages : schéma des 2 télécommandes
   const [surpriseMenuOpen, setSurpriseMenuOpen] = useState(false);
   const [activeFeed, setActiveFeed] = useState(null);
   // Onglets cochés du panneau Mes listes : un seul = la liste ; plusieurs = les titres présents dans
@@ -2244,7 +2247,37 @@ function CeSoir() {
   // Recherche IA à partir de plusieurs titres choisis dans Mes listes : l'IA reçoit pour chacun
   // titre, année, genres et synopsis, cherche ce qui les relie (ton, thèmes, univers), puis propose
   // des titres réels du type demandé, retrouvés ensuite un par un sur TMDB (titre + année).
-  async function runInspiredSearch(seeds, type) {
+  useEffect(() => {
+    if (!whoAmI) { setSearchHistory([]); return; }
+    sharedFetch(`/search-history?email=${encodeURIComponent(whoAmI)}`)
+      .then((r) => setSearchHistory(Array.isArray(r?.history) ? r.history : [])).catch(() => {});
+  }, [whoAmI]);
+  const AI_CACHE_MS = 24 * 3600 * 1000;
+  const normQuery = (q) => String(q || "").trim().toLowerCase().replace(/\s+/g, " ");
+  function rememberSearch(entry) {
+    const sig = entry.mode === "inspire"
+      ? `inspire:${entry.type}:${entry.seeds.map((x) => `${x.media_type}-${x.id}`).sort().join(",")}`
+      : `${entry.mode}:${normQuery(entry.query)}`;
+    const full = { ...entry, sig, at: Date.now() };
+    setSearchHistory((prev) => {
+      const next = [full, ...prev.filter((h) => h.sig !== sig)].slice(0, 10);
+      if (whoAmI) sharedFetch("/search-history-set", { method: "POST", body: { email: whoAmI, history: next } }).catch(() => {});
+      return next;
+    });
+  }
+  function clearSearchHistory() {
+    setSearchHistory([]);
+    if (whoAmI) sharedFetch("/search-history-set", { method: "POST", body: { email: whoAmI, history: [] } }).catch(() => {});
+  }
+  function replaySearch(h, force = false) {
+    setSearchFocused(false);
+    if (h.mode === "inspire") { runInspiredSearch(h.seeds, h.type, { force }); return; }
+    setMoodInput(h.query);
+    setSearchMode(h.mode === "ai" ? "ai" : "classic");
+    if (h.mode === "ai") runMoodSearch({ prompt: h.query, force }); else runClassicSearch({ query: h.query });
+  }
+
+  async function runInspiredSearch(seeds, type, { force = false } = {}) {
     setFavDrawerOpen(false);
     setInspireMode(false);
     setFluxOpen(false);
@@ -2264,6 +2297,8 @@ function CeSoir() {
         return `- ${sd.media_type === "tv" ? "Série" : "Film"} : ${d.title || d.name || sd.title} (${year})${d.original_title || d.original_name ? ` [titre original : ${d.original_title || d.original_name}]` : ""} — genres : ${genres || "?"} — ${String(d.overview || "").slice(0, 400)}`;
       }).join("\n");
       const want = type === "tv" ? "séries" : "films";
+      const sigInspire = `inspire:${type}:${seeds.map((x) => `${x.media_type}-${x.id}`).sort().join(",")}`;
+      const cachedInspire = !force && searchHistory.find((h) => h.sig === sigInspire && h.suggestions && Date.now() - h.at < AI_CACHE_MS);
       const system = `Tu es un critique de cinéma et de séries. Voici des titres qu'on aime :
 ${lines}
 
@@ -2271,14 +2306,21 @@ Identifie ce qui les relie vraiment (ton, thèmes, univers, rythme, sensibilité
 
 Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, sans balises markdown :
 {"lien":"une phrase en français qui résume ce qui relie les titres","titres":[{"titre":"titre français ou international","titre_original":"titre original","annee":1999}]}`;
-      const res = await fetch(WORKER_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 2500, system, messages: [{ role: "user", content: `Propose des ${want}.` }] }),
-      });
-      const data = await res.json();
-      const text = (data.content || []).map((b) => b.text || "").join("").replace(/```json|```/g, "").trim();
-      const parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+      let parsed;
+      if (cachedInspire) {
+        parsed = { lien: cachedInspire.lien, titres: cachedInspire.suggestions };
+      } else {
+        const res = await fetch(WORKER_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 2500, system, messages: [{ role: "user", content: `Propose des ${want}.` }] }),
+        });
+        const data = await res.json();
+        const text = (data.content || []).map((b) => b.text || "").join("").replace(/```json|```/g, "").trim();
+        parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+      }
+      rememberSearch({ mode: "inspire", type, seeds: seeds.slice(0, 8).map((x) => ({ id: x.id, media_type: x.media_type, title: x.title, year: x.year })),
+        lien: parsed.lien || "", suggestions: (parsed.titres || []).slice(0, 25).map((t) => ({ titre: t.titre, titre_original: t.titre_original, annee: t.annee })) });
       const kind = type === "tv" ? "tv" : "movie";
       const seedKeys = new Set(seeds.map((sd) => `${sd.media_type}-${sd.id}`));
       const dislikedKeys = new Set(dislikedItems.map((f) => f.key));
@@ -2309,7 +2351,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, sans balises m
       setResultsHasMore(false);
       setResults(items);
       setCurrentIndex(0);
-      if (parsed.lien) showToast(`Inspiré de ${seeds.length} titre${seeds.length > 1 ? "s" : ""} : ${parsed.lien}`);
+      if (parsed.lien) showToast(`${cachedInspire ? "Résultats mémorisés · " : ""}Inspiré de ${seeds.length} titre${seeds.length > 1 ? "s" : ""} : ${parsed.lien}`);
       if (!items.length) setResultsError(before ? "Aucune suggestion disponible sur ton IPTV — désactive « Dispo IPTV » pour tout voir." : "L'IA n'a rien trouvé d'exploitable — réessaie ou change de titres.");
     } catch {
       if (seq === resultsReqRef.current) setResultsError("La recherche IA a échoué (Worker / API Claude) — réessaie.");
@@ -2417,9 +2459,10 @@ Contraintes :
   // Genre / note / tri / pays / année sont ensuite appliqués en post-filtrage côté client : l'API
   // /search de TMDB ne les accepte pas nativement (contrairement à /discover), donc c'est la seule
   // façon de les rendre cumulables avec une recherche par texte.
-  async function runClassicSearch({ page = 1, append = false, type = mediaType, genreIds = activeGenreIds, minVote = minRating, sort = sortBy, originCountries = activeCountries, yearFrom = activeYearFrom ?? undefined, yearTo = activeYearTo ?? undefined, iptv = iptvOnly, maxRuntime = activeMaxRuntime ?? undefined } = {}) {
-    const query = moodInput.trim();
+  async function runClassicSearch({ page = 1, append = false, type = mediaType, genreIds = activeGenreIds, minVote = minRating, sort = sortBy, originCountries = activeCountries, yearFrom = activeYearFrom ?? undefined, yearTo = activeYearTo ?? undefined, iptv = iptvOnly, maxRuntime = activeMaxRuntime ?? undefined, query: queryOverride } = {}) {
+    const query = (queryOverride ?? moodInput).trim();
     if (!query) return;
+    if (page === 1 && !append) rememberSearch({ mode: "classic", query });
     setResultsSource("classic");
     const seq = append ? resultsReqRef.current : ++resultsReqRef.current; // voir runDiscover
     genreIds = mapGenreIds(genreIds, type);
@@ -2800,11 +2843,13 @@ Contraintes :
     setDetailLoading(false);
   }
 
-  async function runMoodSearch() {
-    const prompt = moodInput.trim();
+  async function runMoodSearch({ prompt: promptOverride, force = false } = {}) {
+    const prompt = (promptOverride ?? moodInput).trim();
     if (!prompt) return;
     setMoodLoading(true);
     setMoodError("");
+    // Même envie lancée il y a moins de 24 h : on réutilise l'analyse de l'IA (pas de nouvel appel).
+    const cachedAi = !force && searchHistory.find((h) => h.mode === "ai" && normQuery(h.query) === normQuery(prompt) && h.parsed && Date.now() - h.at < AI_CACHE_MS);
     try {
       const likedTitles = likedItems.slice(0, 12).map((f) => {
         const genreNames = (f.genreIds || []).map((id) => genreIdToName[id]).filter(Boolean);
@@ -2819,14 +2864,21 @@ Les genres doivent venir uniquement de cette liste : ${MOVIE_GENRE_NAMES_FR.join
 "récent" veut dire année de début = ${new Date().getFullYear() - 3}. "type" vaut "tv" si l'utilisateur mentionne une série, sinon "movie".${likedTitles.length ? `
 Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'envie exprimée est vague ou ne précise pas de genre, laisse-toi influencer par ces goûts connus pour choisir les genres les plus pertinents parmi la liste autorisée.` : ""}`;
 
-      const res = await fetch(WORKER_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 1000, system, messages: [{ role: "user", content: prompt }] }),
-      });
-      const data = await res.json();
-      const text = (data.content || []).map((b) => b.text || "").join("").replace(/```json|```/g, "").trim();
-      const parsed = JSON.parse(text);
+      let parsed;
+      if (cachedAi) {
+        parsed = cachedAi.parsed;
+        showToast("Analyse IA mémorisée (moins de 24 h) · « Relancer l'IA » dans les recherches récentes");
+      } else {
+        const res = await fetch(WORKER_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 1000, system, messages: [{ role: "user", content: prompt }] }),
+        });
+        const data = await res.json();
+        const text = (data.content || []).map((b) => b.text || "").join("").replace(/```json|```/g, "").trim();
+        parsed = JSON.parse(text);
+      }
+      rememberSearch({ mode: "ai", query: prompt, parsed: { type: parsed.type, genres: parsed.genres, countries: parsed.countries, year_from: parsed.year_from, year_to: parsed.year_to, cast_names: parsed.cast_names, min_rating: parsed.min_rating, sort: parsed.sort } });
 
       const genreIds = [...new Set((parsed.genres || []).map((n) => genreIdFor(n, parsed.type === "tv" ? "tv" : "movie")).filter(Boolean))];
 
@@ -3488,8 +3540,31 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         <div className="flex gap-2">
           <div className="flex-1 relative">
             <input value={moodInput} onChange={(e) => setMoodInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runSearch()}
+              onFocus={() => setSearchFocused(true)} onBlur={() => setTimeout(() => {
+                // On garde la liste ouverte si la sélection est passée dans les recherches récentes (télécommande).
+                if (!document.activeElement?.closest?.("[data-search-history]")) setSearchFocused(false);
+              }, 150)}
               placeholder={searchMode === "ai" ? "Une comédie française récente avec…" : "Titre, acteur, réalisateur…"} className={`w-full rounded-xl px-4 py-3 text-sm ${moodInput ? "pr-10" : ""}`}
               style={{ background: C.bgCard, border: `1px solid ${C.border}`, color: C.ink }} />
+            {searchFocused && !moodInput && searchHistory.length > 0 && (
+              <div data-search-history className="absolute left-0 right-0 z-30 mt-1 rounded-xl p-1.5 shadow-lg" style={{ top: "100%", background: C.bgCard, border: `1px solid ${C.border}` }}
+                onBlur={() => setTimeout(() => { const a = document.activeElement; if (!a?.closest?.("[data-search-history]") && a?.tagName !== "INPUT") setSearchFocused(false); }, 150)}>
+                <p className="text-[11px] font-mono px-2 py-1" style={{ color: C.inkMuted }}>RECHERCHES RÉCENTES</p>
+                {searchHistory.map((h) => (
+                  <div key={h.sig} className="flex items-center gap-1">
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => replaySearch(h)} className="flex-1 min-w-0 flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm" style={{ color: C.ink }}>
+                      <Icon name={h.mode === "classic" ? "search" : "sparkles"} size={14} color={h.mode === "classic" ? C.inkMuted : C.amber} />
+                      <span className="truncate">{h.mode === "inspire" ? `Inspiré de : ${h.seeds.map((x) => x.title).join(", ")} · ${h.type === "tv" ? "séries" : "films"}` : h.query}</span>
+                    </button>
+                    {h.mode !== "classic" && (
+                      <button onMouseDown={(e) => e.preventDefault()} onClick={() => replaySearch(h, true)} aria-label="Relancer l'IA" title="Relancer l'IA (nouvelles propositions)"
+                        className="shrink-0 rounded-lg px-2 py-2 text-[11px]" style={{ color: C.amber }}>↻ IA</button>
+                    )}
+                  </div>
+                ))}
+                <button onMouseDown={(e) => e.preventDefault()} onClick={clearSearchHistory} className="w-full text-left text-[11px] px-2 py-1.5" style={{ color: C.inkMuted }}>Effacer l'historique</button>
+              </div>
+            )}
             {moodInput && (
               <button onClick={() => { setMoodInput(""); if (resultsSource === "classic") resetToSuggestions(); }} aria-label="Effacer la recherche" className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full">
                 <Icon name="x" size={16} color={C.inkMuted} />

@@ -318,6 +318,24 @@ export default {
           return new Response(JSON.stringify({ ok: true }), { headers: jsonHeaders });
         }
 
+        // Recherches récentes, par personne (suivent la personne sur tous ses appareils) :
+        // search-history:<email> -> [{ sig, mode, query, ..., at }] (10 max, la plus récente en tête).
+        // Les recherches IA y gardent aussi leur analyse, réutilisée 24 h sans rappeler l'IA.
+        if (url.pathname === "/shared/search-history" && request.method === "GET") {
+          const email = url.searchParams.get("email");
+          if (!KNOWN_EMAILS.includes(email)) return new Response(JSON.stringify({ history: [] }), { headers: jsonHeaders });
+          return new Response(JSON.stringify({ history: await readList(`search-history:${email}`) }), { headers: jsonHeaders });
+        }
+        if (url.pathname === "/shared/search-history-set" && request.method === "POST") {
+          const { email, history } = await request.json();
+          if (!KNOWN_EMAILS.includes(email) || !Array.isArray(history)) {
+            return new Response(JSON.stringify({ error: "Requête invalide" }), { status: 400, headers: jsonHeaders });
+          }
+          const clean = history.slice(0, 10).filter((h) => h && typeof h === "object" && JSON.stringify(h).length < 6000);
+          await writeList(`search-history:${email}`, clean);
+          return new Response(JSON.stringify({ history: clean }), { headers: jsonHeaders });
+        }
+
         // Lecture dans VLC depuis l'appli TV : position atteinte (reprise) et épisodes vus, communs
         // au foyer. Une seule clé KV « play-progress » : { "<clé>": { pos, dur, done, at } }, où la clé
         // est "movie-<id TMDB>" ou "ep-<id épisode IPTV>". 800 entrées max (les plus récentes).
