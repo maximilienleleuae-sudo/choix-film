@@ -382,7 +382,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.06-11";
+const APP_VERSION = "2026.12.06-12";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -4351,35 +4351,43 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
 
 
             <p className="font-display text-lg mb-3 mt-1" style={{ color: C.amber }}>Données</p>
-            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>HISTORIQUE NETFLIX (export CSV)</label>
-            <p className="text-xs mb-2" style={{ color: C.inkMuted }}>Un historique par défaut est déjà chargé depuis le site. Importer un fichier ci-dessous le remplace.</p>
-            <label className="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm mb-1 cursor-pointer" style={{ background: C.bg, border: `1px dashed ${C.border}`, color: C.ink }}>
-              <Icon name="upload" size={16} /> Importer un autre fichier CSV
-              <input type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />
-            </label>
-            {csvLoading && <p className="text-xs mb-4 flex items-center gap-1.5" style={{ color: C.inkMuted }}><Icon name="loader" size={12} color={C.inkMuted} /> {csvStatus}</p>}
-            {!csvLoading && csvStatus && <p className="text-xs mb-4" style={{ color: C.teal }}>{csvStatus}</p>}
-            {!csvStatus && !csvLoading && tasteProfile && <p className="text-xs mb-1" style={{ color: C.teal }}>Profil chargé · goûts : {tasteProfile.names.slice(0, 4).join(", ") || "—"}</p>}
-            {!csvStatus && !csvLoading && watchHistory.length > 0 && <p className="text-xs mb-4" style={{ color: C.inkMuted }}>{watchHistory.length} titres dans l'historique — voir l'onglet Historique (icône en haut).</p>}
-
-            <label className="text-xs font-mono block mb-1.5" style={{ color: C.inkMuted }}>SAUVEGARDE DE TES LISTES</label>
-            <p className="text-xs mb-2" style={{ color: C.inkMuted }}>Exporte un fichier de secours (perso, foyer, j'aime, j'aime pas, déjà vu). En cas de souci, le réimport complète toujours les listes existantes — il ne supprime ni ne remplace rien.</p>
-            <div className="flex gap-2 mb-1">
-              <button onClick={exportLists} className="flex-1 flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
-                <Icon name="download" size={16} /> Exporter
-              </button>
-              <label className="flex-1 flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm cursor-pointer" style={{ background: C.bg, border: `1px dashed ${C.border}`, color: C.ink }}>
-                <Icon name="upload" size={16} /> Réimporter
-                <input type="file" accept=".json" className="hidden" disabled={backupBusy} onChange={(e) => { const f = e.target.files?.[0]; if (f) importLists(f); e.target.value = ""; }} />
+            <details className="mb-3 rounded-lg" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
+              <summary className="text-xs font-mono px-3 py-2.5 cursor-pointer" style={{ color: C.inkMuted }}>HISTORIQUE NETFLIX (export CSV)</summary>
+              <div className="px-3 pb-2">
+              <p className="text-xs mb-2" style={{ color: C.inkMuted }}>Un historique par défaut est déjà chargé depuis le site. Importer un fichier ci-dessous le remplace.</p>
+              <label className="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm mb-1 cursor-pointer" style={{ background: C.bg, border: `1px dashed ${C.border}`, color: C.ink }}>
+                <Icon name="upload" size={16} /> Importer un autre fichier CSV
+                <input type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />
               </label>
-            </div>
-            {backupBusy && <p className="text-xs mb-4 flex items-center gap-1.5" style={{ color: C.inkMuted }}><Icon name="loader" size={12} color={C.inkMuted} /> {backupStatus}</p>}
-            {!backupBusy && backupStatus && <p className="text-xs mb-4" style={{ color: backupStatus.includes("invalide") ? C.danger : C.teal }}>{backupStatus}</p>}
-            {!backupStatus && <div className="mb-4" />}
+              {csvLoading && <p className="text-xs mb-4 flex items-center gap-1.5" style={{ color: C.inkMuted }}><Icon name="loader" size={12} color={C.inkMuted} /> {csvStatus}</p>}
+              {!csvLoading && csvStatus && <p className="text-xs mb-4" style={{ color: C.teal }}>{csvStatus}</p>}
+              {!csvStatus && !csvLoading && tasteProfile && <p className="text-xs mb-1" style={{ color: C.teal }}>Profil chargé · goûts : {tasteProfile.names.slice(0, 4).join(", ") || "—"}</p>}
+              {!csvStatus && !csvLoading && watchHistory.length > 0 && <p className="text-xs mb-4" style={{ color: C.inkMuted }}>{watchHistory.length} titres dans l'historique — voir l'onglet Historique (icône en haut).</p>}
+              </div>
+            </details>
 
-            <button onClick={resetSeenAndFavorites} className="w-full text-center text-xs py-2.5 rounded-lg" style={{ color: C.danger, border: `1px solid ${C.border}` }}>
-              Réinitialiser « déjà vu » et sélection
-            </button>
+            <details className="mb-3 rounded-lg" style={{ background: C.bg, border: `1px solid ${C.border}` }}>
+              <summary className="text-xs font-mono px-3 py-2.5 cursor-pointer" style={{ color: C.inkMuted }}>SAUVEGARDE DE TES LISTES</summary>
+              <div className="px-3 pb-2">
+              <p className="text-xs mb-2" style={{ color: C.inkMuted }}>Exporte un fichier de secours (perso, foyer, j'aime, j'aime pas, déjà vu). En cas de souci, le réimport complète toujours les listes existantes — il ne supprime ni ne remplace rien.</p>
+              <div className="flex gap-2 mb-1">
+                <button onClick={exportLists} className="flex-1 flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
+                  <Icon name="download" size={16} /> Exporter
+                </button>
+                <label className="flex-1 flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm cursor-pointer" style={{ background: C.bg, border: `1px dashed ${C.border}`, color: C.ink }}>
+                  <Icon name="upload" size={16} /> Réimporter
+                  <input type="file" accept=".json" className="hidden" disabled={backupBusy} onChange={(e) => { const f = e.target.files?.[0]; if (f) importLists(f); e.target.value = ""; }} />
+                </label>
+              </div>
+              {backupBusy && <p className="text-xs mb-4 flex items-center gap-1.5" style={{ color: C.inkMuted }}><Icon name="loader" size={12} color={C.inkMuted} /> {backupStatus}</p>}
+              {!backupBusy && backupStatus && <p className="text-xs mb-4" style={{ color: backupStatus.includes("invalide") ? C.danger : C.teal }}>{backupStatus}</p>}
+              {!backupStatus && <div className="mb-4" />}
+
+              <button onClick={resetSeenAndFavorites} className="w-full text-center text-xs py-2.5 rounded-lg" style={{ color: C.danger, border: `1px solid ${C.border}` }}>
+                Réinitialiser « déjà vu » et sélection
+              </button>
+              </div>
+            </details>
 
           </div>
         </div>
