@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.09-2";
+const APP_VERSION = "2026.12.09-3";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -1577,15 +1577,28 @@ function CeSoir() {
   }
   function launchPlayback(ctx, pos, flags) {
     pendingPlayRef.current = { ...ctx, startedAt: Date.now(), startPos: pos };
-    playLog("lancement", { key: ctx.key, title: ctx.title, startPos: pos, expected: ctx.expectedMs || 0, mode: vlcLaunchMode() + (flags || "") + (ctx.selfResume ? " (reprise VLC)" : "") });
+    playLog("lancement", { key: ctx.key, title: ctx.title, startPos: pos, expected: ctx.expectedMs || 0, mode: vlcLaunchMode() + (flags || "") + (ctx.selfResume ? " (reprise VLC)" : "") + (IS_TV_APP && ctx.selfResume && !ctx.direct ? " · adresse avec titre" : "") });
     // Position jamais transmise à VLC : soit VLC reprend seul (APK 3+), soit l'utilisateur avance.
-    const url = iptvStreamUrl(iptvPlayer, ctx.kind, ctx.id, ctx.ext) + (ctx.frag ? `#${ctx.frag}` : "");
+    // TV : adresse du site terminée par le titre (affiché par VLC), renvoyée vers l'IPTV
+    // (functions/v). Repli sur l'adresse directe si elle échoue (ctx.direct).
+    const name = String(ctx.title || "").replace(/[\/\\?#%:*"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || String(ctx.id);
+    const viaTitle = IS_TV_APP && ctx.selfResume && !ctx.direct;
+    const url = (viaTitle
+      ? `${location.origin}/v/${ctx.kind}/${ctx.id}/${encodeURIComponent(name)}.${ctx.ext || "mkv"}`
+      : iptvStreamUrl(iptvPlayer, ctx.kind, ctx.id, ctx.ext)) + (ctx.frag ? `#${ctx.frag}` : "");
+    pendingPlayRef.current.viaTitle = viaTitle;
     tvPlayInVlc(ctx.key, url, ctx.title || "", 0, flags);
   }
   // Retour dans l'appli. Reprise par VLC revenue très vite (< 25 s) : la reprise a échoué
   // (« ne peut être lu ») → relance automatique depuis le début, une seule fois.
   function onReturn(ctx) {
     const elapsed = Date.now() - ctx.startedAt;
+    if (ctx.viaTitle && elapsed < 25000) {
+      playLog("échec adresse avec titre", { key: ctx.key, title: ctx.title, elapsed });
+      showToast("Relance avec l'adresse directe");
+      launchPlayback({ ...ctx, direct: true, viaTitle: false }, ctx.startPos, ctx.fromStart ? "+fs" : "");
+      return;
+    }
     if (ctx.selfResume && ctx.startPos > 0 && !ctx.retried && elapsed < 25000) {
       playLog("échec reprise", { key: ctx.key, title: ctx.title, elapsed });
       showToast("Reprise impossible : lecture depuis le début");
@@ -1658,7 +1671,7 @@ function CeSoir() {
     let wasHidden = false;
     const back = () => {
       const ctx = pendingPlayRef.current;
-      if (!ctx || Date.now() - ctx.startedAt <= (ctx.selfResume && ctx.startPos > 0 && !ctx.retried ? 3000 : 15000)) return;
+      if (!ctx || Date.now() - ctx.startedAt <= ((ctx.selfResume && ctx.startPos > 0 && !ctx.retried) || ctx.viaTitle ? 3000 : 15000)) return;
       // Petit délai : on vérifie que l'appli est toujours au premier plan (et pas un simple
       // passage éclair pendant que VLC démarre).
       setTimeout(() => {
