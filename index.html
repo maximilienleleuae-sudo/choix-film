@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.09-3";
+const APP_VERSION = "2026.12.09-4";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -727,6 +727,11 @@ function CeSoir() {
 
   const [seenItems, setSeenItems] = useState([]); // objets riches (titre/affiche/genres) pour l'affichage du panneau "Déjà vu"
   const seenIds = useMemo(() => new Set(seenItems.map((f) => (typeof f === "string" ? f : f.key))), [seenItems]);
+  // Filtre « Pas vus / Vus / Tous » (découverte, recherches, flux) ; Mes listes ont le leur
+  // (feed.filters.seen, « Tous » par défaut). Ref : lu aussitôt, avant la mise à jour du state.
+  const [seenFilter, setSeenFilter] = useState("unseen");
+  const seenFilterRef = useRef("unseen");
+  const seenOk = (key, mode = seenFilterRef.current) => (mode === "all" ? true : mode === "seen" ? seenIds.has(key) : !seenIds.has(key));
   const [favorites, setFavorites] = useState([]);
   const [sharedFavorites, setSharedFavorites] = useState([]);
   const [likedItems, setLikedItems] = useState([]);
@@ -1387,7 +1392,7 @@ function CeSoir() {
         if (seq !== resultsReqRef.current) return 0; // réponse périmée : une recherche plus récente a démarré
         lastPage = p;
         let pageItems = (data.results || []).map((it) => ({ ...it, media_type: type }))
-          .filter((it) => !seenIds.has(`${type}-${it.id}`) && !dislikedKeys.has(`${type}-${it.id}`));
+          .filter((it) => seenOk(`${type}-${it.id}`) && !dislikedKeys.has(`${type}-${it.id}`));
         if (useIptv) pageItems = pageItems.filter((it) => isOnIptv(iptvIndex, it));
         items.push(...pageItems);
         if (!useIptv || items.length >= 8 || p >= (data.total_pages || 1) || p - page >= 4) break;
@@ -2180,7 +2185,7 @@ function CeSoir() {
         .map((it) => ({ ...it, media_type: it.media_type === "tv" || it.media_type === "movie" ? it.media_type : media }))
         // Pas d'exclusion déjà-vu / j'aime-pas sur mes propres listes : ouvrir "Déjà vu" ou
         // "J'aime pas" donnerait sinon une grille vide.
-        .filter((it) => isMyList || (!seenIds.has(`${it.media_type}-${it.id}`) && !dislikedKeys.has(`${it.media_type}-${it.id}`)));
+        .filter((it) => (isMyList ? seenOk(`${it.media_type}-${it.id}`, feed.filters?.seen || "all") : (seenOk(`${it.media_type}-${it.id}`) && !dislikedKeys.has(`${it.media_type}-${it.id}`))));
 
       // Filtres genre / note / année / pays / tri appliqués côté client sur les résultats déjà
       // récupérés (déjà présents sur chaque item, pas d'appel supplémentaire) — pour pouvoir
@@ -2427,7 +2432,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, sans balises m
       const seen = new Set();
       let items = found.filter(Boolean).filter((it) => {
         const k = `${kind}-${it.id}`;
-        if (seen.has(k) || seedKeys.has(k) || dislikedKeys.has(k) || seenIds.has(k)) return false;
+        if (seen.has(k) || seedKeys.has(k) || dislikedKeys.has(k) || !seenOk(k)) return false;
         seen.add(k);
         return true;
       });
@@ -2596,7 +2601,7 @@ Contraintes :
       }
 
       if (seq !== resultsReqRef.current) return; // réponse périmée (recherche personne comprise)
-      items = items.filter((it) => !seenIds.has(`${kind}-${it.id}`) && !dislikedKeys.has(`${kind}-${it.id}`));
+      items = items.filter((it) => seenOk(`${kind}-${it.id}`) && !dislikedKeys.has(`${kind}-${it.id}`));
       if (originCountries.length) items = items.filter((it) => (it.origin_country || []).some((c) => originCountries.includes(c)));
       // ET logique (tous les genres cochés), comme pour la découverte.
       if (genreIds.length) items = items.filter((it) => genreIds.every((g) => (it.genre_ids || []).includes(g)));
@@ -2714,7 +2719,7 @@ Contraintes :
         sort: sortBy,
         iptv: iptvOnly,
         // Mes listes : type (Films/Séries) et durée persistent d'un changement de filtre à l'autre.
-        ...(inMyList ? { type: lastFeedRef.current.filters?.type ?? null, maxRuntime: activeMaxRuntime, lmVersion: lastFeedRef.current.filters?.lmVersion ?? null, lmTag: lastFeedRef.current.filters?.lmTag ?? null, certifications: activeCertifications } : {}),
+        ...(inMyList ? { seen: lastFeedRef.current.filters?.seen || "all", type: lastFeedRef.current.filters?.type ?? null, maxRuntime: activeMaxRuntime, lmVersion: lastFeedRef.current.filters?.lmVersion ?? null, lmTag: lastFeedRef.current.filters?.lmTag ?? null, certifications: activeCertifications } : {}),
         ...overrides,
       };
       runFeed({ feed: { ...lastFeedRef.current, filters }, page: 1, append: false });
@@ -2742,7 +2747,7 @@ Contraintes :
       let items = [...(credits.cast || []), ...(credits.crew || [])]
         .map((it) => ({ ...it, media_type: kind }))
         .filter((it) => { if (seenIdsSet.has(it.id)) return false; seenIdsSet.add(it.id); return true; })
-        .filter((it) => !seenIds.has(`${mediaType}-${it.id}`) && !dislikedKeys.has(`${mediaType}-${it.id}`));
+        .filter((it) => seenOk(`${mediaType}-${it.id}`) && !dislikedKeys.has(`${mediaType}-${it.id}`));
       if (activeCountries.length) items = items.filter((it) => (it.origin_country || []).some((c) => activeCountries.includes(c)));
       if (iptvOnly && iptvIndex) items = items.filter((it) => isOnIptv(iptvIndex, it));
       items.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
@@ -3038,7 +3043,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             const dislikedKeys = new Set(dislikedItems.map((f) => f.key));
             const items = (data.results || [])
               .map((it) => ({ ...it, media_type: mediaType }))
-              .filter((it) => it.id !== seed.id && !seenIds.has(`${mediaType}-${it.id}`) && !dislikedKeys.has(`${mediaType}-${it.id}`))
+              .filter((it) => it.id !== seed.id && seenOk(`${mediaType}-${it.id}`) && !dislikedKeys.has(`${mediaType}-${it.id}`))
               .filter((it) => !iptvOnly || !iptvIndex || isOnIptv(iptvIndex, it));
             setResultsSource("discover");
             setResults(items);
@@ -3732,6 +3737,23 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium flex items-center gap-1" style={{ background: minRating >= 7 ? C.amber : C.bgCard, color: minRating >= 7 ? "#1A1305" : C.ink, border: `1px solid ${C.border}` }}>
           <Icon name="star" size={12} fill={minRating >= 7 ? "#1A1305" : "none"} /> 7+
         </button>
+        {(() => {
+          // Pas vus → Vus → Tous (par contexte : Mes listes ont leur propre valeur, « Tous » d'abord).
+          const inList = activeFeed?.type === "my-list";
+          const cur = inList ? (activeFeed.filters?.seen || "all") : seenFilter;
+          const next = { unseen: "seen", seen: "all", all: "unseen" }[cur];
+          const label = { unseen: "Pas vus", seen: "Vus", all: "Vus et pas vus" }[cur];
+          return (
+            <button data-seen-filter onClick={() => {
+              if (inList) { applyFilters({ seen: next }); return; }
+              seenFilterRef.current = next; setSeenFilter(next); applyFilters({});
+            }}
+              title="Déjà vus : masqués, seuls, ou tous"
+              className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium flex items-center gap-1" style={{ background: cur === "unseen" ? C.bgCard : C.amber, color: cur === "unseen" ? C.ink : "#1A1305", border: `1px solid ${C.border}` }}>
+              <Icon name={cur === "seen" ? "eye" : "eyeOff"} size={12} /> {label}
+            </button>
+          );
+        })()}
         {iptvCatalog && (
           <button onClick={() => { const v = !iptvOnly; setIptvOnly(v); applyFilters({ iptv: v }); }}
             title={`Uniquement les titres présents sur ton IPTV${iptvCatalog.updated ? ` (catalogue du ${iptvCatalog.updated})` : ""}`}
