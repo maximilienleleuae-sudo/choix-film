@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.09-1";
+const APP_VERSION = "2026.12.09-2";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -5194,6 +5194,26 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                                     ))}
                                   </div>
                                 )}
+                                {(() => {
+                                  // Toute la saison vue / non vue en un clic.
+                                  const allDone = curSeason.episodes.length > 0 && curSeason.episodes.every((ep) => playProgress[`ep-${ep.id}`]?.done);
+                                  return (
+                                    <button onClick={() => {
+                                      curSeason.episodes.forEach((ep) => {
+                                        const key = `ep-${ep.id}`;
+                                        const prog = playProgress[key];
+                                        if (allDone) saveProgress(key, null);
+                                        else if (!prog?.done) saveProgress(key, { pos: 0, dur: prog?.dur || 0, done: true });
+                                      });
+                                      if (!allDone && lastEp && curSeason.episodes.some((ep) => ep.id === lastEp.id) && detailPayload) {
+                                        recordSeen(detailPayload); showToast(`Saison ${curSeason.num} vue : série marquée « Déjà vu »`);
+                                      } else showToast(allDone ? `Saison ${curSeason.num} marquée non vue` : `Saison ${curSeason.num} marquée vue`);
+                                    }} className="mb-2 rounded-full px-3 py-1.5 text-xs inline-flex items-center gap-1.5" style={{ background: C.bgCard, color: C.ink }}>
+                                      <Icon name="eyeOff" size={13} color={allDone ? C.teal : C.inkMuted} />
+                                      {allDone ? `Saison ${curSeason.num} : tout marquer non vu` : `Saison ${curSeason.num} : tout marquer vu`}
+                                    </button>
+                                  );
+                                })()}
                                 <div className="flex flex-col gap-1.5">
                                   {(() => {
                                     // TV : la télécommande arrive sur le premier épisode pas encore vu.
