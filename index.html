@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.10-2";
+const APP_VERSION = "2026.12.10-3";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -5142,6 +5142,8 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       const netflixUrl = primeLink?.key === detailKey ? primeLink.netflix : null;
                       const openNetflix = () => {
                         if (hasTvBridge() && typeof window.QuoiRegarderTV.openNetflix === "function") { window.QuoiRegarderTV.openNetflix(netflixUrl || "", title); return; }
+                        // Mode TV simulé sur ordinateur (sans APK) : site Netflix dans un nouvel onglet.
+                        if (!IN_TV_APK) { window.open(netflixUrl || `https://www.netflix.com/search?q=${encodeURIComponent(title)}`, "_blank", "noopener"); return; }
                         showToast(`Netflix : cherche « ${title} »`);
                         window.location.href = netflixUrl
                           ? `intent://${netflixUrl.replace(/^https:\/\//, "")}#Intent;scheme=https;package=com.netflix.ninja;end`
@@ -5223,6 +5225,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                                 window.QuoiRegarderTV.openPrime(link || "", title);
                                 return;
                               }
+                              if (!IN_TV_APK) { window.open(link || `https://www.primevideo.com/search/ref=atv_nb_sug?ie=UTF8&phrase=${encodeURIComponent(title)}`, "_blank", "noopener"); return; }
                               showToast(`Prime Video : cherche « ${title} »`);
                               window.location.href = `intent:#Intent;action=android.intent.action.SEARCH;package=com.amazon.amazonvideo.livingroom;S.query=${encodeURIComponent(title)};end`;
                             }}
