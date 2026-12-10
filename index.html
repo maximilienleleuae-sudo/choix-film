@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.10-3";
+const APP_VERSION = "2026.12.10-4";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -1481,9 +1481,10 @@ function CeSoir() {
   // ---------------------------------------------------------------------------
   // Appli TV : un champ de saisie survolé à la télécommande ne doit pas ouvrir le clavier. Il reste
   // en lecture seule tant qu'on n'a pas appuyé sur OK ; OK le rend modifiable (clavier), et il
-  // redevient « survolable » dès qu'on le quitte.
+  // redevient « survolable » dès qu'on le quitte. Mode TV simulé sur ordinateur : pas de verrou
+  // (vrai clavier, pas de clavier virtuel qui s'ouvre).
   useEffect(() => {
-    if (!IS_TV_APP) return;
+    if (!IN_TV_APK) return;
     const isTextField = (el) => el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(button|checkbox|radio|range|submit|reset|file|color)$/i.test(el.type)));
     const onFocusIn = (e) => {
       const el = e.target;
