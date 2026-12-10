@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.09-4";
+const APP_VERSION = "2026.12.10-1";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -770,6 +770,7 @@ function CeSoir() {
   const [playProgress, setPlayProgress] = useState({});
   const pendingPlayRef = useRef(null);
   const [resumePrompt, setResumePrompt] = useState(null);
+  const [nextPrompt, setNextPrompt] = useState(null); // { ctx (épisode fini), next, left (s) }
   const [playLogView, setPlayLogView] = useState([]); // { ctx, pos } : « avance jusqu'à … dans VLC »
   const playHandlersRef = useRef({});
   const [tvKeyTest, setTvKeyTest] = useState(false); // Réglages TV : affiche le nom des touches pressées
@@ -1611,6 +1612,16 @@ function CeSoir() {
       return;
     }
     finishPlayback(ctx, 0, 0);
+    // Épisode regardé plus d'une minute et suivant disponible : compte à rebours.
+    if (ctx.queue && ctx.queue.length && elapsed > 60000) setNextPrompt({ ctx, next: ctx.queue[0], left: 10 });
+  }
+  // Lance l'épisode suivant : l'épisode quitté est considéré comme fini (vu).
+  function playNextEpisode(np) {
+    setNextPrompt(null);
+    const { ctx, next } = np;
+    saveProgress(ctx.key, { pos: 0, dur: ctx.expectedMs || 0, done: true });
+    playLog("épisode suivant", { key: next.key, title: next.title });
+    startPlayback({ ...next, seenItem: ctx.seenItem, queue: ctx.queue.slice(1) });
   }
 
   // Fin de lecture. Avec la méthode de lancement qui marche sur la TV, VLC ne renvoie ni position
@@ -1639,7 +1650,7 @@ function CeSoir() {
       const at = pos > 0 ? pos : Math.max(0, reached - 30000);
       // Infos pour la liste « Reprendre » (relancer sans repasser par la fiche).
       const si = ctx.seenItem || {};
-      const meta = { title: ctx.title || si.title || "", kind: ctx.kind, id: ctx.id, ext: ctx.ext || "mkv", expectedMs: ctx.expectedMs || 0, frag: ctx.frag || "",
+      const meta = { title: ctx.title || si.title || "", kind: ctx.kind, id: ctx.id, ext: ctx.ext || "mkv", expectedMs: ctx.expectedMs || 0, frag: ctx.frag || "", queue: (ctx.queue || []).slice(0, 40),
         isLastEpisode: !!ctx.isLastEpisode, item: { id: si.id, media_type: si.media_type, title: si.title, poster_path: si.poster_path, release_date: si.release_date, first_air_date: si.first_air_date } };
       saveProgress(key, { pos: at, dur: total, done: false, meta });
       showToast("En cours : à reprendre dans « Reprendre »");
@@ -1852,6 +1863,16 @@ function CeSoir() {
   useEffect(() => {
     if (resumePrompt) setTimeout(() => document.querySelector("[data-resume-go]")?.focus(), 50);
   }, [resumePrompt]);
+  // Épisode suivant : focus sur « Lancer », compte à rebours de 10 s puis lancement.
+  useEffect(() => {
+    if (!nextPrompt) return;
+    setTimeout(() => document.querySelector("[data-next-go]")?.focus(), 50);
+    const id = setInterval(() => setNextPrompt((np) => (np ? { ...np, left: np.left - 1 } : np)), 1000);
+    return () => clearInterval(id);
+  }, [!!nextPrompt]);
+  useEffect(() => {
+    if (nextPrompt && nextPrompt.left <= 0) playNextEpisode(nextPrompt);
+  }, [nextPrompt?.left]);
   const historyWasOpenRef = useRef(false);
   useEffect(() => {
     if (searchFocused) setTimeout(() => (document.querySelector("[data-history-item]") || document.querySelector("[data-history-close]"))?.focus(), 50);
@@ -1929,6 +1950,7 @@ function CeSoir() {
     surpriseInfoOpen && { key: "surpriseInfo", close: () => setSurpriseInfoOpen(false) },
     remotesOpen && { key: "remotes", close: () => setRemotesOpen(false) },
     resumePrompt && { key: "resumePrompt", close: () => setResumePrompt(null) },
+    nextPrompt && { key: "nextPrompt", close: () => setNextPrompt(null) },
     searchFocused && { key: "searchHistory", close: () => setSearchFocused(false) },
     surpriseMenuOpen && { key: "surpriseMenu", close: () => setSurpriseMenuOpen(false) },
     keywordDrawerOpen && { key: "keyword", close: () => setKeywordDrawerOpen(false) },
@@ -4110,6 +4132,25 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         </div>
       )}
 
+      {nextPrompt && (
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ background: "#000000b0", zIndex: 65 }} onClick={() => setNextPrompt(null)}>
+          <div className="w-full rounded-2xl p-5" style={{ background: C.bgCard, border: `1px solid ${C.border}`, maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-display text-xl mb-1">Épisode suivant dans {Math.max(0, nextPrompt.left)} s</h3>
+            <p className="text-sm mb-4" style={{ color: C.ink }}>{nextPrompt.next.title}</p>
+            <div className="flex flex-wrap gap-2">
+              <button data-next-go onClick={() => playNextEpisode(nextPrompt)}
+                className="flex-1 rounded-full py-2.5 text-sm font-semibold flex items-center justify-center gap-2" style={{ background: "#2E7D4F", color: "#fff" }}>
+                <Icon name="play" size={14} color="#fff" fill="#fff" /> Lancer
+              </button>
+              <button onClick={() => setNextPrompt(null)}
+                className="flex-1 rounded-full py-2.5 text-sm" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
+                Annuler
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {remotesOpen && (
         <div className="fixed inset-0 flex items-center justify-center p-4" style={{ background: "#000000b0", zIndex: 60 }} onClick={() => setRemotesOpen(false)}>
           <div className="w-full rounded-2xl p-5 overflow-y-auto" style={{ background: C.bgCard, border: `1px solid ${C.border}`, maxWidth: 900, maxHeight: "92vh" }} onClick={(e) => e.stopPropagation()}>
@@ -4233,12 +4274,12 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           extraAction: { label: "Depuis le début", run: (f) => {
             const m = f.progress.meta;
             setFavDrawerOpen(false);
-            startPlayback({ key: f.key, title: m.title, kind: m.kind, id: m.id, ext: m.ext, expectedMs: m.expectedMs, isLastEpisode: m.isLastEpisode, seenItem: m.item, fromStart: true });
+            startPlayback({ key: f.key, title: m.title, kind: m.kind, id: m.id, ext: m.ext, expectedMs: m.expectedMs, isLastEpisode: m.isLastEpisode, seenItem: m.item, queue: m.queue || [], fromStart: true });
           } },
           onOpen: (f) => {
             const m = f.progress.meta;
             setFavDrawerOpen(false);
-            startPlayback({ key: f.key, title: m.title, kind: m.kind, id: m.id, ext: m.ext, expectedMs: m.expectedMs, isLastEpisode: m.isLastEpisode, seenItem: m.item });
+            startPlayback({ key: f.key, title: m.title, kind: m.kind, id: m.id, ext: m.ext, expectedMs: m.expectedMs, isLastEpisode: m.isLastEpisode, seenItem: m.item, queue: m.queue || [] });
           },
           empty: "Les films et épisodes commencés dans VLC depuis la TV, et pas terminés, apparaissent ici.",
         };
@@ -5253,12 +5294,17 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                                   {(() => {
                                     // TV : la télécommande arrive sur le premier épisode pas encore vu.
                                     const firstTodo = Math.max(0, curSeason.episodes.findIndex((ep) => !playProgress[`ep-${ep.id}`]?.done));
+                                    const epMs = (ep) => { const m = String(ep.d || "").match(/^(\d+):(\d+)(?::(\d+))?$/); if (m) return m[3] !== undefined ? ((+m[1]) * 3600 + (+m[2]) * 60 + (+m[3])) * 1000 : ((+m[1]) * 60 + (+m[2])) * 1000; return ((d.episode_run_time || [])[0] || 0) * 60000; };
+                                    // Épisodes suivants (fin de saison puis saisons suivantes) : enchaînement automatique.
+                                    const allEps = [...epPanel.seasons].sort((a, b) => a.num - b.num).flatMap((x) => x.episodes.map((e) => ({ s: x.num, e })));
+                                    const queueAfter = (ep) => allEps.slice(allEps.findIndex((x) => x.e.id === ep.id) + 1, allEps.findIndex((x) => x.e.id === ep.id) + 41)
+                                      .map(({ s: sn, e }) => ({ key: `ep-${e.id}`, title: `${title} · S${sn}E${e.n}`, kind: "series", id: e.id, ext: e.ext, isLastEpisode: !!(lastEp && lastEp.id === e.id), expectedMs: epMs(e) }));
                                     return curSeason.episodes.map((ep, i) => {
                                       const prog = playProgress[`ep-${ep.id}`];
                                       const done = !!prog?.done;
                                       const resumeAt = prog && !done && prog.pos > 60000 ? prog.pos : 0;
                                       const playEpisode = (fromStart) => startPlayback({ key: `ep-${ep.id}`, title: `${title} · S${curSeason.num}E${ep.n}`, kind: "series", id: ep.id, ext: ep.ext, seenItem: detailPayload, isLastEpisode: lastEp && lastEp.id === ep.id, fromStart,
-                                        expectedMs: (() => { const m = String(ep.d || "").match(/^(\d+):(\d+)(?::(\d+))?$/); if (m) return m[3] !== undefined ? ((+m[1]) * 3600 + (+m[2]) * 60 + (+m[3])) * 1000 : ((+m[1]) * 60 + (+m[2])) * 1000; return ((d.episode_run_time || [])[0] || 0) * 60000; })() });
+                                        queue: queueAfter(ep), expectedMs: epMs(ep) });
                                       return (
                                         <div key={ep.id} className="flex items-center gap-1.5">
                                         <button data-tv-episode={i === firstTodo ? "" : undefined}
