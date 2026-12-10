@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.10-1";
+const APP_VERSION = "2026.12.10-2";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -5244,7 +5244,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                           {onPrime && !IS_TV_APP && (
                             <a href={(primeLink?.key === detailKey && primeLink.url) || `https://www.primevideo.com/search/ref=atv_nb_sug?ie=UTF8&phrase=${encodeURIComponent(title)}`} target="_blank" rel="noopener noreferrer"
                               className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#0F79AF", color: "#fff" }}>
-                              <Icon name="play" size={14} color="#fff" fill="#fff" /> {iptvMatch ? "Prime Video" : "Chercher sur Prime Video"}
+                              <Icon name="play" size={14} color="#fff" fill="#fff" /> {iptvMatch || (primeLink?.key === detailKey && primeLink.url) ? "Prime Video" : "Chercher sur Prime Video"}
                             </a>
                           )}
                         </div>
