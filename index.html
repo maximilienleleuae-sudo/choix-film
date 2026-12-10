@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.10-4";
+const APP_VERSION = "2026.12.10-5";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -466,12 +466,24 @@ function iptvStreamUrl(iptvPlayer, kind, id, ext) {
   const base = iptvPlayer.server.trim().replace(/\/+$/, "");
   return `${base}/${kind}/${encodeURIComponent(iptvPlayer.username.trim())}/${encodeURIComponent(iptvPlayer.password.trim())}/${id}.${ext || "mkv"}`;
 }
-function openInVlc(iptvPlayer, kind, id, ext) {
-  openUrlInVlc(iptvStreamUrl(iptvPlayer, kind, id, ext));
+function openInVlc(iptvPlayer, kind, id, ext, title) {
+  openUrlInVlc(iptvStreamUrl(iptvPlayer, kind, id, ext), title);
 }
-function openUrlInVlc(url) {
+function openUrlInVlc(url, title) {
   // APK TV v2 : lancement direct du lecteur de VLC (le lien intent:// générique échoue sur la TV).
   if (canTrackPlayback()) { tvPlayInVlc("test", url, "", "0"); return; }
+  // Ordinateur : un navigateur ne peut pas lancer VLC ; on télécharge une playlist « Titre.m3u »
+  // (titre + adresse) que Windows ouvre avec VLC (Chrome : « Toujours ouvrir ce type de fichier »).
+  if (!/Android/i.test(navigator.userAgent || "")) {
+    const name = String(title || "Lecture").replace(/[\\/:*?"<>|#%]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "Lecture";
+    const m3u = `#EXTM3U\r\n#EXTINF:-1,${name}\r\n${url}\r\n`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([m3u], { type: "audio/x-mpegurl" }));
+    a.download = `${name}.m3u`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    return;
+  }
   const scheme = url.startsWith("https://") ? "https" : "http";
   window.location.href = `intent://${url.replace(/^https?:\/\//, "")}#Intent;scheme=${scheme};package=org.videolan.vlc;type=video/*;`
     + `S.browser_fallback_url=${encodeURIComponent("https://play.google.com/store/apps/details?id=org.videolan.vlc")};end`;
@@ -1566,7 +1578,11 @@ function CeSoir() {
   // Reprise : demander à VLC de sauter à la position au lancement échoue avec ce fournisseur
   // (« ne peut être lu »). On lance donc depuis le début et on indique où avancer dans VLC.
   function startPlayback(ctx) {
-    if (!canTrackPlayback()) { openInVlc(iptvPlayer, ctx.kind, ctx.id, ctx.ext); return; }
+    if (!canTrackPlayback()) {
+      openInVlc(iptvPlayer, ctx.kind, ctx.id, ctx.ext, ctx.title);
+      if (!/Android/i.test(navigator.userAgent || "")) showToast("Playlist téléchargée : ouvre-la, elle se lance dans VLC");
+      return;
+    }
     const prog = playProgress[ctx.key];
     if (vlcSelfResume()) {
       // VLC reprend seul là où il s'était arrêté (position mémorisée par l'app = estimation).
