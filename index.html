@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.11-1";
+const APP_VERSION = "2026.12.11-2";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -824,6 +824,7 @@ function CeSoir() {
   // Onglets cochés du panneau Mes listes : un seul = la liste ; plusieurs = les titres présents dans
   // TOUTES les listes cochées (ex. Déjà vu ET Perso).
   const [favDrawerTabs, setFavDrawerTabs] = useState(["perso"]);
+  const [favTypeFilter, setFavTypeFilter] = useState("all"); // Mes listes : "all" | "movie" | "tv"
 
   const [trailerOpenFor, setTrailerOpenFor] = useState(null);
   const [trailerUrl, setTrailerUrl] = useState("");
@@ -2383,6 +2384,7 @@ function CeSoir() {
   function moreLikeThis(item) {
     leaveDetailForResults(`Titres comme ${item.title}…`);
     setDetailItem(null);
+    setFavDrawerOpen(false);
     openFeed({
       id: `similar-${item.media_type}-${item.id}`,
       label: `Comme ${item.title}`,
@@ -2513,6 +2515,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, sans balises m
   async function moreLikeThisAI(item, detail) {
     leaveDetailForResults(`Ambiance proche de ${item.title || ""}…`);
     setDetailItem(null);
+    setFavDrawerOpen(false);
     setFluxOpen(false);
     setActiveFeed(null);
     setResultsLoading(true);
@@ -2795,7 +2798,9 @@ Contraintes :
   // l'id TMDB de la personne (pas besoin de re-chercher par texte), donc on va direct chercher sa
   // filmographie. Bascule automatiquement en recherche classique avec son nom dans le champ.
   async function searchByPersonId(personId, name) {
+    leaveDetailForResults(`Filmographie de ${name}…`);
     setDetailItem(null);
+    setFavDrawerOpen(false);
     setSearchMode("classic");
     setMoodInput(name);
     setResultsSource("classic");
@@ -4354,6 +4359,9 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             empty: "Aucun titre n'est dans toutes les listes cochées.",
           };
         })();
+        // Filtre Films / Séries / Tout (ancien format "movie-123" : type lu dans la clé).
+        const typeOfEntry = (f) => (typeof f === "string" ? f.split("-")[0] : f.media_type || String(f.key || "").split("-")[0]);
+        const shownItems = favTypeFilter === "all" ? activeTab.items : activeTab.items.filter((f) => typeOfEntry(f) === favTypeFilter);
         // Disponibilité IPTV d'une entrée de liste (même règle que le filtre Dispo IPTV : titre + année).
         const onIptv = (f) => iptvIndex && f && typeof f === "object" && f.title && (f.media_type === "movie" || f.media_type === "tv")
           && isOnIptv(iptvIndex, { media_type: f.media_type, title: f.title, release_date: /^\d{4}$/.test(f.year || "") ? `${f.year}-01-01` : "" });
@@ -4368,7 +4376,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             style={{ background: C.bgCard, borderTop: `1px solid ${C.border}`, transform: favDrawerOpen ? "translateY(0)" : "translateY(calc(100% - 52px))", maxHeight: IS_TV_APP ? "85vh" : "70vh",
               ...(IS_TV_APP && !favDrawerOpen ? { visibility: "hidden" } : {}), ...(IS_TV_APP ? { zIndex: 45 } : {}) }}>
             <button onClick={() => setFavDrawerOpen((o) => !o)} className="w-full flex items-center justify-between px-5 py-3.5">
-              <span className="text-sm font-medium truncate">Mes listes · {activeTab.label} ({activeTab.items.length})</span>
+              <span className="text-sm font-medium truncate">Mes listes · {activeTab.label}{favTypeFilter !== "all" ? ` · ${favTypeFilter === "movie" ? "films" : "séries"}` : ""} ({shownItems.length})</span>
               <Icon name={favDrawerOpen ? "chevronDown" : "chevronUp"} size={18} color={C.inkMuted} />
             </button>
             <div className="px-5 py-1 flex gap-2 mb-1 overflow-x-auto scrollbar-none">
@@ -4383,6 +4391,12 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               {selectedTabs.length > 1 ? "Titres présents dans toutes les listes cochées. " : ""}Touche plusieurs listes pour voir les titres qu'elles ont en commun.
             </p>
             <div className="px-5 mb-1">
+              <button data-fav-line data-fav-type onClick={() => setFavTypeFilter((v) => ({ all: "movie", movie: "tv", tv: "all" }[v]))}
+                className="w-full rounded-lg py-2 mb-1 text-xs font-medium flex items-center justify-center gap-1.5"
+                style={{ background: favTypeFilter === "all" ? C.bg : C.amber, border: `1px solid ${C.border}`, color: favTypeFilter === "all" ? C.ink : "#1A1305" }}>
+                <Icon name={favTypeFilter === "tv" ? "tv" : "film"} size={13} color={favTypeFilter === "all" ? C.amber : "#1A1305"} />
+                {{ all: "Films et séries", movie: "Films seulement", tv: "Séries seulement" }[favTypeFilter]}
+              </button>
               <button data-fav-line onClick={() => { setInspireMode((v) => !v); }} className="w-full rounded-lg py-2 text-xs font-medium flex items-center justify-center gap-1.5"
                 style={{ background: inspireMode ? C.amber : C.bg, border: `1px solid ${C.border}`, color: inspireMode ? "#1A1305" : C.ink }}>
                 <Icon name="sparkles" size={13} color={inspireMode ? "#1A1305" : C.amber} />
@@ -4390,14 +4404,15 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               </button>
             </div>
             <div className="px-5 pt-2 pb-6 overflow-y-auto" style={{ maxHeight: "50vh" }}>
-              {activeTab.items.length > 0 && !activeTab.onOpen && (
-                <button data-fav-line onClick={() => openListInGrid(activeTab)} className="w-full rounded-lg py-2 mb-1 text-xs font-medium flex items-center justify-center gap-1.5"
+              {shownItems.length > 0 && !activeTab.onOpen && (
+                <button data-fav-line onClick={() => openListInGrid({ ...activeTab, items: shownItems })} className="w-full rounded-lg py-2 mb-1 text-xs font-medium flex items-center justify-center gap-1.5"
                   style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
                   <Icon name="search" size={13} color={C.amber} /> Ouvrir dans la grille et filtrer
                 </button>
               )}
               {activeTab.items.length === 0 && <p className="text-xs pb-3" style={{ color: C.inkMuted }}>{activeTab.empty}</p>}
-              {activeTab.items.map((f) => (
+              {activeTab.items.length > 0 && shownItems.length === 0 && <p className="text-xs pb-3" style={{ color: C.inkMuted }}>{favTypeFilter === "movie" ? "Aucun film" : "Aucune série"} dans cette liste.</p>}
+              {shownItems.map((f) => (
                 <div key={f.key} data-fav-row className="flex items-center gap-3 py-2" style={{ borderBottom: `1px solid ${C.border}` }}>
                   {/* Ligne entière = un seul bouton (affiche + titre) : à la télécommande, flèche bas
                       d'un titre au suivant, flèche droite pour la corbeille. */}
