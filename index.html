@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.10-5";
+const APP_VERSION = "2026.12.11-1";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -777,6 +777,11 @@ function CeSoir() {
   const [tvEpisodes, setTvEpisodes] = useState(null); // { seriesId, status, seasons, season, error }
   const [tvTrailer, setTvTrailer] = useState(null);   // bande-annonce plein écran (appli TV)
   const tvReturnFocusRef = useRef(null);
+  // TV, « Plus comme … » : la fiche se ferme, on ignore tout « OK » résiduel pendant un instant
+  // (sinon il rouvrait la fiche de l'affiche d'origine), puis la télécommande arrive sur le
+  // premier résultat une fois la liste chargée.
+  const tvSuppressDetailUntilRef = useRef(0);
+  const tvFocusResultsRef = useRef(false);
   const [showIptvPassword, setShowIptvPassword] = useState(false);
   // Lecture suivie (APK TV v2) : { "movie-<tmdb>" | "ep-<id IPTV>": { pos, dur, done, at } }, commun au foyer.
   const [playProgress, setPlayProgress] = useState({});
@@ -1827,6 +1832,12 @@ function CeSoir() {
     return () => clearTimeout(t);
   }, [detailItem, detailLoading, detailData]);
   useEffect(() => {
+    if (!IS_TV_APP || !tvFocusResultsRef.current || resultsLoading || !results.length) return;
+    tvFocusResultsRef.current = false;
+    const t = setTimeout(() => document.querySelector("[data-result-card]")?.focus(), 80);
+    return () => clearTimeout(t);
+  }, [resultsLoading, results]);
+  useEffect(() => {
     if (!IS_TV_APP || tvEpisodes?.status !== "ready") return;
     const t = setTimeout(() => document.querySelector("[data-tv-episode]")?.focus(), 60);
     return () => clearTimeout(t);
@@ -2360,7 +2371,17 @@ function CeSoir() {
     applyFilters({});
   }
 
+  function leaveDetailForResults(label) {
+    if (!IS_TV_APP) return;
+    tvReturnFocusRef.current = null;
+    tvSuppressDetailUntilRef.current = Date.now() + 1000;
+    tvFocusResultsRef.current = true;
+    try { document.activeElement?.blur(); } catch {}
+    window.scrollTo(0, 0);
+    if (label) showToast(label);
+  }
   function moreLikeThis(item) {
+    leaveDetailForResults(`Titres comme ${item.title}…`);
     setDetailItem(null);
     openFeed({
       id: `similar-${item.media_type}-${item.id}`,
@@ -2490,6 +2511,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, sans balises m
   }
 
   async function moreLikeThisAI(item, detail) {
+    leaveDetailForResults(`Ambiance proche de ${item.title || ""}…`);
     setDetailItem(null);
     setFluxOpen(false);
     setActiveFeed(null);
@@ -2954,6 +2976,7 @@ Contraintes :
     const mt = item.media_type || item.mediaType;
     const id = item.id;
     if (!mt || !id) return;
+    if (IS_TV_APP && Date.now() < tvSuppressDetailUntilRef.current) return;
     if (IS_TV_APP) tvReturnFocusRef.current = document.activeElement;
     setTvEpisodes(null);
     episodesReqRef.current++;
@@ -3919,7 +3942,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         {!resultsLoading && resultsView === "grid" && results.length > 0 && (
           <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))" }}>
             {results.map((it) => (
-              <button key={it.id + it.media_type} onClick={() => openDetail(it)} className="text-left">
+              <button key={it.id + it.media_type} data-result-card onClick={() => openDetail(it)} className="text-left">
                 <div className="rounded-lg overflow-hidden relative" style={{ aspectRatio: "2/3", background: C.bgCard, border: `1px solid ${C.border}` }}>
                   <img src={it.poster_path ? `https://image.tmdb.org/t/p/w342${it.poster_path}` : FALLBACK_POSTER} alt="" className="w-full h-full object-cover" />
                   <div className="absolute top-1.5 right-1.5 rounded-full px-1.5 py-0.5 flex items-center gap-0.5 font-mono text-[10px]" style={{ background: "#10121Ad0" }}>
@@ -3943,7 +3966,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
               const isDisliked = dislikedItems.some((f) => f.key === key);
               return (
                 <div key={key} className="flex items-center gap-3 py-2.5" style={{ borderBottom: `1px solid ${C.border}` }}>
-                  <button onClick={() => openDetail(it)} className="shrink-0">
+                  <button data-result-card onClick={() => openDetail(it)} className="shrink-0">
                     <img src={it.poster_path ? `https://image.tmdb.org/t/p/w154${it.poster_path}` : FALLBACK_POSTER} alt="" className="w-11 h-16 object-cover rounded" style={{ background: C.bgCard }} />
                   </button>
                   <button onClick={() => openDetail(it)} className="flex-1 min-w-0 text-left">
