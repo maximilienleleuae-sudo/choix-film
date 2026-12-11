@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.11-2";
+const APP_VERSION = "2026.12.11-3";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -4390,14 +4390,15 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             <p className="px-5 text-[11px] mb-1" style={{ color: C.inkMuted }}>
               {selectedTabs.length > 1 ? "Titres présents dans toutes les listes cochées. " : ""}Touche plusieurs listes pour voir les titres qu'elles ont en commun.
             </p>
-            <div className="px-5 mb-1">
+            <div className="px-5 mb-1 flex gap-2">
               <button data-fav-line data-fav-type onClick={() => setFavTypeFilter((v) => ({ all: "movie", movie: "tv", tv: "all" }[v]))}
-                className="w-full rounded-lg py-2 mb-1 text-xs font-medium flex items-center justify-center gap-1.5"
+                className="shrink-0 rounded-lg px-3 py-2 text-xs font-medium flex items-center justify-center gap-1.5"
                 style={{ background: favTypeFilter === "all" ? C.bg : C.amber, border: `1px solid ${C.border}`, color: favTypeFilter === "all" ? C.ink : "#1A1305" }}>
                 <Icon name={favTypeFilter === "tv" ? "tv" : "film"} size={13} color={favTypeFilter === "all" ? C.amber : "#1A1305"} />
                 {{ all: "Films et séries", movie: "Films seulement", tv: "Séries seulement" }[favTypeFilter]}
               </button>
-              <button data-fav-line onClick={() => { setInspireMode((v) => !v); }} className="w-full rounded-lg py-2 text-xs font-medium flex items-center justify-center gap-1.5"
+              {/* Même ligne que le filtre : atteint à la télécommande par la flèche droite. */}
+              <button onClick={() => { setInspireMode((v) => !v); }} className="flex-1 min-w-0 rounded-lg py-2 px-2 text-xs font-medium flex items-center justify-center gap-1.5 truncate"
                 style={{ background: inspireMode ? C.amber : C.bg, border: `1px solid ${C.border}`, color: inspireMode ? "#1A1305" : C.ink }}>
                 <Icon name="sparkles" size={13} color={inspireMode ? "#1A1305" : C.amber} />
                 {inspireMode ? "S'inspirer : coche des titres (toutes listes), puis Lancer en bas" : "S'inspirer de plusieurs titres (IA)"}
