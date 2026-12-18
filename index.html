@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.18-3";
+const APP_VERSION = "2026.12.18-4";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -3076,10 +3076,17 @@ Réponds UNIQUEMENT avec un tableau JSON valide, sans texte autour ni balises ma
         const tries = [[x.title, x.year], [x.original_title, x.year], [x.title, null], [x.original_title, null]].filter(([q], i, a) => q && a.findIndex(([q2, y2]) => q2 === q && y2 === a[i][1]) === i);
         for (const [q, y] of tries) {
           const r = await tmdbFetch(`/search/${kind}`, y ? { query: q, [yearKey]: String(y) } : { query: q }).catch(() => null);
+          // Titre vérifié (sinon TMDB renvoie parfois un film sans rapport, ex. « Men in Black ») :
+          // même titre (français ou original) ou l'un contenu dans l'autre, et année à ±1 près.
+          const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+          const nq = norm(q);
           const hit = (r?.results || []).find((h) => {
-            if (y || !x.year) return true;
+            const names = [norm(h.title || h.name), norm(h.original_title || h.original_name)].filter(Boolean);
+            const same = names.some((n) => n === nq);
+            const close = names.some((n) => n.length > 3 && nq.length > 3 && (n.includes(nq) || nq.includes(n)));
             const hy = Number(String(h.release_date || h.first_air_date || "").slice(0, 4));
-            return hy && Math.abs(hy - x.year) <= 1;
+            const yearOkHit = !x.year || (hy && Math.abs(hy - x.year) <= 1);
+            return (same && (y || yearOkHit)) || (close && yearOkHit);
           });
           if (hit) return { ...hit, media_type: kind, aiWhy: x.why };
         }
