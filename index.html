@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.13-2";
+const APP_VERSION = "2026.12.18-1";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -2276,6 +2276,19 @@ function CeSoir() {
       // Âge (classification FR de TMDB) : même règle qu'en Découverte, un titre sans classification
       // française connue est écarté quand le filtre est actif.
       if (isMyList && filters.certifications?.length) items = items.filter((it) => filters.certifications.includes(certForFR(it, it.media_type)));
+      // Autres flux : la liste ne porte pas la classification → fiche de chaque titre de la page
+      // (classification jointe, mise en cache par le proxy TMDB), comme en Découverte.
+      if (!isMyList && filters.certifications?.length) {
+        const checked = await Promise.all(items.map(async (it) => {
+          try {
+            const kind = it.media_type === "tv" ? "tv" : "movie";
+            const detail = await tmdbFetch(`/${kind}/${it.id}`, { append_to_response: kind === "movie" ? "release_dates" : "content_ratings" });
+            return filters.certifications.includes(certForFR(detail, kind)) ? it : null;
+          } catch { return null; }
+        }));
+        if (seq !== resultsReqRef.current) return; // réponse périmée
+        items = checked.filter(Boolean);
+      }
       if (isMyList && filters.maxRuntime) {
         items = items.filter((it) => {
           const rt = it.media_type === "movie" ? it.runtime : (it.episode_run_time?.[0] || it.last_episode_to_air?.runtime);
@@ -2318,6 +2331,7 @@ function CeSoir() {
   function openFeed(feed) {
     // Le filtre "Dispo IPTV" s'applique aussi aux flux (actif par défaut sur la TV).
     if (iptvOnly) feed = { ...feed, filters: { ...(feed.filters || {}), iptv: true } };
+    if (activeCertifications.length) feed = { ...feed, filters: { ...(feed.filters || {}), certifications: activeCertifications } };
     setActiveFeed(feed);
     setFluxOpen(false);
     runFeed({ feed, page: 1, append: false });
@@ -2755,7 +2769,7 @@ Contraintes :
     // Films/Séries n'a pas de sens non plus au milieu d'un flux dont le média est fixé à sa
     // définition : on quitte alors le flux plutôt que de le filtrer.
     const inMyList = inFeed && lastFeedRef.current.type === "my-list";
-    const incompatibleWithFeed = "providerIds" in overrides || "keywordIds" in overrides || (!inMyList && "certifications" in overrides) || (!inMyList && "maxRuntime" in overrides && overrides.maxRuntime);
+    const incompatibleWithFeed = "providerIds" in overrides || "keywordIds" in overrides || (!inMyList && "maxRuntime" in overrides && overrides.maxRuntime);
 
     // Dans une de mes listes, recliquer sur le type déjà filtré (Films ou Séries) revient au mélange.
     if (inMyList && "type" in overrides && overrides.type === lastFeedRef.current.filters?.type) overrides = { ...overrides, type: null };
@@ -2789,6 +2803,7 @@ Contraintes :
         originCountries: activeCountries,
         sort: sortBy,
         iptv: iptvOnly,
+        certifications: activeCertifications,
         // Mes listes : type (Films/Séries) et durée persistent d'un changement de filtre à l'autre.
         ...(inMyList ? { seen: lastFeedRef.current.filters?.seen || "all", type: lastFeedRef.current.filters?.type ?? null, maxRuntime: activeMaxRuntime, lmVersion: lastFeedRef.current.filters?.lmVersion ?? null, lmTag: lastFeedRef.current.filters?.lmTag ?? null, certifications: activeCertifications } : {}),
         ...overrides,
@@ -4703,7 +4718,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         selected={activeCountries} onToggle={toggleCountry} />
 
       <FilterDrawer open={certificationDrawerOpen} onClose={() => setCertificationDrawerOpen(false)} title="Âge"
-        hint="Âge conseillé en France (TMDB). Choix multiples : un titre classé exactement à l'un des paliers cochés ressort ; les titres sans âge connu sont masqués. Fonctionne en Découverte, dans LoveMarcel et Mes listes, pas en recherche par titre/acteur ni dans les autres flux."
+        hint="Âge conseillé en France (TMDB). Choix multiples : un titre classé exactement à l'un des paliers cochés ressort ; les titres sans âge connu sont masqués. Fonctionne en Découverte, dans les flux, LoveMarcel et Mes listes, pas en recherche par titre/acteur."
         options={CERTIFICATIONS_FR.map(([code, label]) => ({ value: code, label }))}
         selected={activeCertifications} onToggle={toggleCertification} />
 
