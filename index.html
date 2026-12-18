@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.18-2";
+const APP_VERSION = "2026.12.18-3";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -673,6 +673,11 @@ function CeSoir() {
   const [resultsSource, setResultsSource] = useState("discover"); // "discover" | "classic" — pour savoir quoi rejouer au scroll infini
   const [moodLoading, setMoodLoading] = useState(false);
   const [moodError, setMoodError] = useState("");
+  // Recherche IA « l'IA choisit les titres » : pourquoi chaque titre, titres introuvables sur TMDB,
+  // titres masqués par les filtres, titres déjà proposés (pour « Plus d'idées »).
+  const [aiPicks, setAiPicks] = useState(null); // { prompt, why: { "movie-1": "…" }, missing: [], hidden, proposed: [] }
+  const [aiMoreLoading, setAiMoreLoading] = useState(false);
+  const [aiNoteDismissed, setAiNoteDismissed] = useState(false);
 
   const [mediaType, setMediaType] = useState("movie");
   const [activeGenreIds, setActiveGenreIds] = useState([]);
@@ -2447,8 +2452,8 @@ function CeSoir() {
     setSearchFocused(false);
     if (h.mode === "inspire") { runInspiredSearch(h.seeds, h.type, { force }); return; }
     setMoodInput(h.query);
-    setSearchMode(h.mode === "ai" ? "ai" : "classic");
-    if (h.mode === "ai") runMoodSearch({ prompt: h.query, force }); else runClassicSearch({ query: h.query });
+    setSearchMode(h.mode === "ai" || h.mode === "ai-criteres" ? "ai" : "classic");
+    if (h.mode === "ai") runMoodSearch({ prompt: h.query, force }); else if (h.mode === "ai-criteres") runMoodCriteriaSearch({ prompt: h.query, force }); else runClassicSearch({ query: h.query });
   }
 
   async function runInspiredSearch(seeds, type, { force = false } = {}) {
@@ -3023,13 +3028,122 @@ Contraintes :
     setDetailLoading(false);
   }
 
-  async function runMoodSearch({ prompt: promptOverride, force = false } = {}) {
+  // Recherche IA : l'IA choisit elle-même ~30 films / séries qui répondent à l'envie (avec le pourquoi),
+  // l'app les retrouve sur TMDB. Les titres introuvables sont listés à part ; les filtres actifs
+  // (vus, IPTV, années, j'aime pas) s'appliquent ensuite. « Plus d'idées » redemande 30 autres titres.
+  async function runMoodSearch({ prompt: promptOverride, force = false, more = false } = {}) {
+    const prompt = (promptOverride ?? (more && aiPicks ? aiPicks.prompt : moodInput)).trim();
+    if (!prompt) return;
+    setMoodError("");
+    if (more) setAiMoreLoading(true);
+    else { setMoodLoading(true); setResultsLoading(true); setResultsError(""); setActiveFeed(null); lastFeedRef.current = null; setAiNoteDismissed(false); }
+    const seq = more ? resultsReqRef.current : ++resultsReqRef.current;
+    try {
+      const cached = !force && !more && searchHistory.find((h) => h.mode === "ai" && normQuery(h.query) === normQuery(prompt) && Array.isArray(h.picks) && Date.now() - h.at < AI_CACHE_MS);
+      let picks;
+      if (cached) {
+        picks = cached.picks;
+        showToast("Propositions de l'IA mémorisées (moins de 24 h) · « Relancer l'IA » dans les recherches récentes");
+      } else {
+        const liked = likedItems.slice(0, 15).map((f) => f.title).filter(Boolean);
+        const exclude = more && aiPicks ? aiPicks.proposed : [];
+        const system = `Tu es un critique de cinéma et de séries. À partir d'une envie exprimée en français, tu proposes des films et/ou séries qui y répondent vraiment.
+Réponds UNIQUEMENT avec un tableau JSON valide, sans texte autour ni balises markdown, de 30 éléments au format exact :
+[{"title":string,"original_title":string,"year":number,"type":"movie"|"tv","why":string}]
+- "title" : titre français s'il existe, sinon le titre original ; "original_title" : titre original ; "year" : année de sortie (première saison pour une série).
+- "type" : "tv" pour une série, sinon "movie". Si l'envie précise films ou séries, respecte-le ; sinon surtout des films, quelques séries si elles s'imposent.
+- "why" : une phrase courte (15 mots maximum), en français, qui explique le lien avec l'envie.
+- Uniquement des œuvres réelles, du plus pertinent au moins pertinent, variées (pas seulement les plus connues). Aucun contenu pornographique.${liked.length ? `
+- Le foyer aime notamment : ${liked.join(", ")}. Sers-t'en pour départager, sans t'y limiter.` : ""}${exclude.length ? `
+- Déjà proposés, à ne PAS reproposer : ${exclude.join(" ; ")}.` : ""}`;
+        const res = await fetch(WORKER_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 6000, system, messages: [{ role: "user", content: prompt }] }),
+        });
+        const data = await res.json();
+        const text = (data.content || []).map((b) => b.text || "").join("");
+        picks = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1))
+          .filter((x) => x && x.title)
+          .map((x) => ({ title: String(x.title), original_title: x.original_title ? String(x.original_title) : "", year: Number(x.year) || null, type: x.type === "tv" ? "tv" : "movie", why: String(x.why || "").slice(0, 200) }))
+          .slice(0, 40);
+      }
+      // Retrouver chaque titre sur TMDB : titre + année, puis titre original, puis sans année
+      // (année à ±1 près pour éviter un homonyme).
+      const resolve = async (x) => {
+        const kind = x.type;
+        const yearKey = kind === "movie" ? "primary_release_year" : "first_air_date_year";
+        const tries = [[x.title, x.year], [x.original_title, x.year], [x.title, null], [x.original_title, null]].filter(([q], i, a) => q && a.findIndex(([q2, y2]) => q2 === q && y2 === a[i][1]) === i);
+        for (const [q, y] of tries) {
+          const r = await tmdbFetch(`/search/${kind}`, y ? { query: q, [yearKey]: String(y) } : { query: q }).catch(() => null);
+          const hit = (r?.results || []).find((h) => {
+            if (y || !x.year) return true;
+            const hy = Number(String(h.release_date || h.first_air_date || "").slice(0, 4));
+            return hy && Math.abs(hy - x.year) <= 1;
+          });
+          if (hit) return { ...hit, media_type: kind, aiWhy: x.why };
+        }
+        return null;
+      };
+      const resolved = [];
+      for (let i = 0; i < picks.length; i += 10) resolved.push(...(await Promise.all(picks.slice(i, i + 10).map(resolve))));
+      if (seq !== resultsReqRef.current) return; // autre recherche lancée entre-temps
+      const found = [];
+      const missing = [];
+      const seenKeys = new Set(more ? rawResults.map((it) => `${it.media_type}-${it.id}`) : []);
+      picks.forEach((x, i) => {
+        const it = resolved[i];
+        if (!it) { missing.push({ title: x.title, year: x.year }); return; }
+        const k = `${it.media_type}-${it.id}`;
+        if (!seenKeys.has(k)) { seenKeys.add(k); found.push(it); }
+      });
+      const dislikedKeys = new Set(dislikedItems.map((f) => f.key));
+      const yearOk = (it) => {
+        const y = Number(String(it.release_date || it.first_air_date || "").slice(0, 4));
+        return (!activeYearFrom || (y && y >= activeYearFrom)) && (!activeYearTo || (y && y <= activeYearTo));
+      };
+      const shown = found.filter((it) => {
+        const k = `${it.media_type}-${it.id}`;
+        return seenOk(k) && !dislikedKeys.has(k) && yearOk(it) && (!iptvOnly || !iptvIndex || isOnIptv(iptvIndex, it));
+      });
+      if (!more) rememberSearch({ mode: "ai", query: prompt, picks });
+      setAiPicks((prev) => {
+        const base = more && prev ? prev : { why: {}, missing: [], hidden: 0, proposed: [] };
+        return {
+          prompt,
+          why: { ...base.why, ...Object.fromEntries(found.map((it) => [`${it.media_type}-${it.id}`, it.aiWhy])) },
+          missing: [...base.missing, ...missing],
+          hidden: base.hidden + (found.length - shown.length),
+          proposed: [...base.proposed, ...picks.map((x) => `${x.title}${x.year ? ` (${x.year})` : ""}`)],
+        };
+      });
+      setResultsSource("ai");
+      setResultsPage(1);
+      setResultsHasMore(false);
+      if (more) setResults((prev) => [...prev, ...shown]);
+      else {
+        setResults(shown);
+        setCurrentIndex(0);
+        if (!shown.length) setResultsError(found.length ? "Les titres proposés sont tous masqués par tes filtres (déjà vus, Dispo IPTV, années…)." : "L'IA n'a proposé aucun titre retrouvé sur TMDB — reformule ton envie.");
+      }
+      if (more && !shown.length) showToast("Pas de nouveau titre affichable (déjà vus, filtres…)");
+    } catch (e) {
+      if (seq === resultsReqRef.current || more) setMoodError("L'IA n'a pas pu proposer de titres — réessaie ou reformule.");
+    } finally {
+      if (more) setAiMoreLoading(false);
+      else if (seq === resultsReqRef.current) { setMoodLoading(false); setResultsLoading(false); }
+    }
+  }
+
+  // Ancienne recherche IA, gardée pour « Élargir » : l'IA traduit l'envie en critères TMDB
+  // (genres, thèmes, pays, années, acteurs) → résultats en défilement infini, films récents compris.
+  async function runMoodCriteriaSearch({ prompt: promptOverride, force = false } = {}) {
     const prompt = (promptOverride ?? moodInput).trim();
     if (!prompt) return;
     setMoodLoading(true);
     setMoodError("");
     // Même envie lancée il y a moins de 24 h : on réutilise l'analyse de l'IA (pas de nouvel appel).
-    const cachedAi = !force && searchHistory.find((h) => h.mode === "ai" && normQuery(h.query) === normQuery(prompt) && h.parsed && "keywords" in h.parsed && Date.now() - h.at < AI_CACHE_MS);
+    const cachedAi = !force && searchHistory.find((h) => h.mode === "ai-criteres" && normQuery(h.query) === normQuery(prompt) && h.parsed && "keywords" in h.parsed && Date.now() - h.at < AI_CACHE_MS);
     try {
       const likedTitles = likedItems.slice(0, 12).map((f) => {
         const genreNames = (f.genreIds || []).map((id) => genreIdToName[id]).filter(Boolean);
@@ -3059,7 +3173,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         const text = (data.content || []).map((b) => b.text || "").join("").replace(/```json|```/g, "").trim();
         parsed = JSON.parse(text);
       }
-      rememberSearch({ mode: "ai", query: prompt, parsed: { type: parsed.type, genres: parsed.genres, keywords: parsed.keywords, countries: parsed.countries, year_from: parsed.year_from, year_to: parsed.year_to, cast_names: parsed.cast_names, min_rating: parsed.min_rating, sort: parsed.sort } });
+      rememberSearch({ mode: "ai-criteres", query: prompt, parsed: { type: parsed.type, genres: parsed.genres, keywords: parsed.keywords, countries: parsed.countries, year_from: parsed.year_from, year_to: parsed.year_to, cast_names: parsed.cast_names, min_rating: parsed.min_rating, sort: parsed.sort } });
 
       const genreIds = [...new Set((parsed.genres || []).map((n) => genreIdFor(n, parsed.type === "tv" ? "tv" : "movie")).filter(Boolean))];
 
@@ -3778,7 +3892,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                   <div key={h.sig} data-history-row className="flex items-center gap-1">
                     <button data-history-item onClick={() => replaySearch(h)} className="flex-1 min-w-0 flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm" style={{ color: C.ink }}>
                       <Icon name={h.mode === "classic" ? "search" : "sparkles"} size={14} color={h.mode === "classic" ? C.inkMuted : C.amber} />
-                      <span className="truncate">{h.mode === "inspire" ? `Inspiré de : ${h.seeds.map((x) => x.title).join(", ")} · ${h.type === "tv" ? "séries" : "films"}` : h.query}</span>
+                      <span className="truncate">{h.mode === "inspire" ? `Inspiré de : ${h.seeds.map((x) => x.title).join(", ")} · ${h.type === "tv" ? "séries" : "films"}` : h.mode === "ai-criteres" ? `${h.query} · critères` : h.query}</span>
                     </button>
                     {h.mode !== "classic" && (
                       <button onClick={() => replaySearch(h, true)} aria-label="Relancer l'IA" title="Relancer l'IA (nouvelles propositions)"
@@ -3988,11 +4102,29 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           </div>
         )}
 
+        {!resultsLoading && resultsSource === "ai" && aiPicks && !aiNoteDismissed && (aiPicks.missing.length > 0 || aiPicks.hidden > 0) && (
+          <div className="w-full mb-4 rounded-xl px-4 py-3 flex items-start gap-3" style={{ background: C.bgCard, border: `1px solid ${C.amber}` }}>
+            <Icon name="sparkles" size={16} color={C.amber} />
+            <div className="flex-1 min-w-0 text-xs" style={{ color: C.ink }}>
+              {aiPicks.missing.length > 0 && (
+                <p className="mb-1"><span className="font-medium">Proposés par l'IA mais introuvables sur TMDB ({aiPicks.missing.length}) :</span>{" "}
+                  <span style={{ color: C.inkMuted }}>{aiPicks.missing.map((m) => `${m.title}${m.year ? ` (${m.year})` : ""}`).join(" · ")}</span></p>
+              )}
+              {aiPicks.hidden > 0 && <p style={{ color: C.inkMuted }}>{aiPicks.hidden} titre{aiPicks.hidden > 1 ? "s" : ""} proposé{aiPicks.hidden > 1 ? "s" : ""} masqué{aiPicks.hidden > 1 ? "s" : ""} par tes filtres (déjà vus, j'aime pas, Dispo IPTV, années).</p>}
+            </div>
+            <button onClick={() => setAiNoteDismissed(true)} aria-label="Masquer" className="p-1 shrink-0"><Icon name="x" size={14} color={C.inkMuted} /></button>
+          </div>
+        )}
+
         {!resultsLoading && resultsView === "grid" && results.length > 0 && (
           <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))" }}>
             {results.map((it) => (
-              <button key={it.id + it.media_type} data-result-card onClick={() => openDetail(it)} className="text-left">
+              <button key={it.id + it.media_type} data-result-card onClick={() => openDetail(it)} className="text-left"
+                title={resultsSource === "ai" && aiPicks?.why[`${it.media_type}-${it.id}`] ? `Pourquoi : ${aiPicks.why[`${it.media_type}-${it.id}`]}` : undefined}>
                 <div className="rounded-lg overflow-hidden relative" style={{ aspectRatio: "2/3", background: C.bgCard, border: `1px solid ${C.border}` }}>
+                  {resultsSource === "ai" && aiPicks?.why[`${it.media_type}-${it.id}`] && (
+                    <div className="absolute top-1.5 left-1.5 rounded-full p-1" style={{ background: "#10121Ad0" }}><Icon name="sparkles" size={10} color={C.amber} /></div>
+                  )}
                   <img src={it.poster_path ? `https://image.tmdb.org/t/p/w342${it.poster_path}` : FALLBACK_POSTER} alt="" className="w-full h-full object-cover" />
                   <div className="absolute top-1.5 right-1.5 rounded-full px-1.5 py-0.5 flex items-center gap-0.5 font-mono text-[10px]" style={{ background: "#10121Ad0" }}>
                     <Icon name="star" size={9} color={C.amber} fill={C.amber} /><span style={{ color: C.amber }}>{it.vote_average?.toFixed(1) ?? "—"}</span>
@@ -4057,7 +4189,18 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         {!resultsLoading && (resultsView === "grid" || resultsView === "list") && results.length > 0 && (
           <div ref={loadMoreSentinelRef} className="w-full flex items-center justify-center py-6">
             {resultsLoadingMore && <Icon name="loader" color={C.amber} size={20} />}
-            {!resultsLoadingMore && !resultsHasMore && <p className="text-xs" style={{ color: C.inkMuted }}>Fin des résultats pour ces critères.</p>}
+            {!resultsLoadingMore && !resultsHasMore && resultsSource !== "ai" && <p className="text-xs" style={{ color: C.inkMuted }}>Fin des résultats pour ces critères.</p>}
+            {resultsSource === "ai" && aiPicks && (
+              <div className="flex flex-wrap gap-2 justify-center">
+                <button onClick={() => runMoodSearch({ more: true })} disabled={aiMoreLoading} className="rounded-full px-4 py-2 text-sm font-medium flex items-center gap-2" style={{ background: C.amber, color: "#1A1305" }}>
+                  <Icon name={aiMoreLoading ? "loader" : "sparkles"} size={14} color="#1A1305" /> {aiMoreLoading ? "L'IA cherche…" : "Plus d'idées"}
+                </button>
+                <button onClick={() => runMoodCriteriaSearch({ prompt: aiPicks.prompt })} className="rounded-full px-4 py-2 text-sm" style={{ background: C.bgCard, border: `1px solid ${C.border}`, color: C.ink }}
+                  title="L'IA traduit l'envie en critères (genres, thèmes, années…) : défilement infini, films récents compris">
+                  Élargir (recherche par critères)
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -5447,6 +5590,11 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                         </>
                       );
                     })()}
+                    {resultsSource === "ai" && aiPicks?.why[detailKey] && (
+                      <p className="text-xs mb-3 rounded-lg px-3 py-2 flex items-start gap-2" style={{ background: C.bg, border: `1px solid ${C.border}`, color: C.ink }}>
+                        <Icon name="sparkles" size={13} color={C.amber} /><span><span style={{ color: C.amber }}>Pourquoi l'IA l'a proposé :</span> {aiPicks.why[detailKey]}</span>
+                      </p>
+                    )}
                     <p className="text-sm leading-snug mb-4" style={{ color: C.inkMuted }}>{d.overview || "Synopsis non disponible."}</p>
                     {(() => {
                       // Films : le job "Director" de l'équipe technique. Séries : pas de réalisateur au
