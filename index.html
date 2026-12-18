@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.18-1";
+const APP_VERSION = "2026.12.18-2";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -1353,7 +1353,7 @@ function CeSoir() {
     return () => { cancelled = true; };
   }, [historyOpen, textYearFilteredHistory, historyPosters]);
 
-  const runDiscover = useCallback(async ({ type = mediaType, genreIds = activeGenreIds, minVote = minRating, sort = sortBy, castIds = [], crewIds = [], keywordIds = combinedKeywordIds(), providerIds = activeProviderIds, originCountries = activeCountries, certifications = activeCertifications, yearFrom = activeYearFrom ?? undefined, yearTo = activeYearTo ?? undefined, page = 1, append = false, genreOr = false, iptv = iptvOnly, maxRuntime = activeMaxRuntime ?? undefined } = {}) => {
+  const runDiscover = useCallback(async ({ type = mediaType, genreIds = activeGenreIds, minVote = minRating, sort = sortBy, castIds = [], crewIds = [], keywordIds = combinedKeywordIds(), providerIds = activeProviderIds, originCountries = activeCountries, certifications = activeCertifications, yearFrom = activeYearFrom ?? undefined, yearTo = activeYearTo ?? undefined, page = 1, append = false, genreOr = false, keywordAnd = false, iptv = iptvOnly, maxRuntime = activeMaxRuntime ?? undefined } = {}) => {
     setResultsSource("discover");
     // Jeton anti-réponse périmée : si l'utilisateur change plusieurs filtres à la suite, seule la
     // dernière requête a le droit d'écrire dans la grille (sinon une réponse lente écrase ou se
@@ -1366,7 +1366,7 @@ function CeSoir() {
     genreIds = mapGenreIds(genreIds, type);
     // Mémorisé pour que "charger plus" (scroll infini) puisse rejouer exactement les mêmes
     // critères sur la page suivante, sans avoir à tout re-décrire à l'appel.
-    lastDiscoverParamsRef.current = { type, genreIds, minVote, sort, castIds, crewIds, keywordIds, providerIds, originCountries, certifications, yearFrom, yearTo, genreOr, iptv, maxRuntime };
+    lastDiscoverParamsRef.current = { type, genreIds, minVote, sort, castIds, crewIds, keywordIds, providerIds, originCountries, certifications, yearFrom, yearTo, genreOr, keywordAnd, iptv, maxRuntime };
     try {
       // Tri par note : seuil de votes relevé, sinon les tout premiers résultats sont des titres
       // quasi inconnus avec 2-3 votes enthousiastes (séries : moins de votes, seuil plus bas).
@@ -1386,7 +1386,7 @@ function CeSoir() {
       if (type === "movie" && crewIds.length) params.with_crew = crewIds.join(",");
       // "|" = OU logique (voir commentaire genres ci-dessus) : un film qui matche un seul des
       // thèmes cumulés (LGBT+ et/ou mots-clés libres) doit ressortir, pas seulement s'il les a tous.
-      if (keywordIds.length) params.with_keywords = keywordIds.join("|");
+      if (keywordIds.length) params.with_keywords = keywordIds.join(keywordAnd ? "," : "|"); // recherche IA : tous les thèmes d'abord
       // "|" = OU logique (choix multiple : un des éléments cochés suffit), même syntaxe que pour
       // les genres — vérifié empiriquement sur with_origin_country et certification.
       if (providerIds.length) { params.with_watch_providers = providerIds.join("|"); params.watch_region = "FR"; }
@@ -3029,7 +3029,7 @@ Contraintes :
     setMoodLoading(true);
     setMoodError("");
     // Même envie lancée il y a moins de 24 h : on réutilise l'analyse de l'IA (pas de nouvel appel).
-    const cachedAi = !force && searchHistory.find((h) => h.mode === "ai" && normQuery(h.query) === normQuery(prompt) && h.parsed && Date.now() - h.at < AI_CACHE_MS);
+    const cachedAi = !force && searchHistory.find((h) => h.mode === "ai" && normQuery(h.query) === normQuery(prompt) && h.parsed && "keywords" in h.parsed && Date.now() - h.at < AI_CACHE_MS);
     try {
       const likedTitles = likedItems.slice(0, 12).map((f) => {
         const genreNames = (f.genreIds || []).map((id) => genreIdToName[id]).filter(Boolean);
@@ -3038,8 +3038,9 @@ Contraintes :
 
       const system = `Tu transformes une envie exprimée en langage naturel (en français) en critères de recherche TMDB.
 Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, sans balises markdown, au format exact :
-{"type":"movie"|"tv","genres":[string],"countries":[string],"year_from":number|null,"year_to":number|null,"cast_names":[string],"min_rating":number|null,"sort":"popularity.desc"|"vote_average.desc"|"primary_release_date.desc"}
+{"type":"movie"|"tv","genres":[string],"keywords":[string],"countries":[string],"year_from":number|null,"year_to":number|null,"cast_names":[string],"min_rating":number|null,"sort":"popularity.desc"|"vote_average.desc"|"primary_release_date.desc"}
 Les genres doivent venir uniquement de cette liste : ${MOVIE_GENRE_NAMES_FR.join(", ")}.
+"keywords" : thèmes ou éléments précis de l'envie que les genres ne couvrent pas, en ANGLAIS, tels qu'ils existent comme mots-clés TMDB (ex. "gay", "lesbian", "nudity", "time travel", "heist", "serial killer", "coming of age", "christmas"). 0 à 3, les plus importants d'abord ; [] si l'envie se résume à des genres.
 "countries" : codes de pays d'origine de la production quand l'utilisateur précise une nationalité ou un pays (ex. "coréen" -> ["KR"], "français" -> ["FR"]), uniquement parmi : ${COUNTRIES_FR.map(([code, name]) => `${code}=${name}`).join(", ")}. Sinon [].
 "récent" veut dire année de début = ${new Date().getFullYear() - 3}. "type" vaut "tv" si l'utilisateur mentionne une série, sinon "movie".${likedTitles.length ? `
 Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'envie exprimée est vague ou ne précise pas de genre, laisse-toi influencer par ces goûts connus pour choisir les genres les plus pertinents parmi la liste autorisée.` : ""}`;
@@ -3058,7 +3059,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         const text = (data.content || []).map((b) => b.text || "").join("").replace(/```json|```/g, "").trim();
         parsed = JSON.parse(text);
       }
-      rememberSearch({ mode: "ai", query: prompt, parsed: { type: parsed.type, genres: parsed.genres, countries: parsed.countries, year_from: parsed.year_from, year_to: parsed.year_to, cast_names: parsed.cast_names, min_rating: parsed.min_rating, sort: parsed.sort } });
+      rememberSearch({ mode: "ai", query: prompt, parsed: { type: parsed.type, genres: parsed.genres, keywords: parsed.keywords, countries: parsed.countries, year_from: parsed.year_from, year_to: parsed.year_to, cast_names: parsed.cast_names, min_rating: parsed.min_rating, sort: parsed.sort } });
 
       const genreIds = [...new Set((parsed.genres || []).map((n) => genreIdFor(n, parsed.type === "tv" ? "tv" : "movie")).filter(Boolean))];
 
@@ -3069,6 +3070,22 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
         ));
         castIds = found.filter(Boolean);
       }
+
+      // Thèmes (mots-clés TMDB) : nom anglais → identifiant TMDB (correspondance exacte de préférence).
+      let keywordObjs = [];
+      if (parsed.keywords?.length) {
+        const found = await Promise.all(parsed.keywords.slice(0, 3).map((name) =>
+          tmdbFetch("/search/keyword", { query: name }).then((r) => {
+            const list = r.results || [];
+            return list.find((k) => k.name.toLowerCase() === String(name).toLowerCase()) || list[0] || null;
+          }).catch(() => null)
+        ));
+        keywordObjs = found.filter(Boolean).filter((k, i, a) => a.findIndex((x) => x.id === k.id) === i).map((k) => ({ id: k.id, name: k.name }));
+      }
+      const keywordIds = keywordObjs.map((k) => k.id);
+      // Reflétés dans le filtre « Thème » (visible et retirable), comme les pays et années.
+      setCustomKeywords(keywordObjs);
+      setLgbtActive(false);
 
       const type = parsed.type === "tv" ? "tv" : "movie";
       setMediaType(type);
@@ -3083,10 +3100,13 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
       setActiveYearFrom(parsed.year_from || null);
       setActiveYearTo(parsed.year_to || null);
 
-      const aiParams = { type, genreIds, minVote: parsed.min_rating || 0, sort: parsed.sort || "popularity.desc", castIds, originCountries: countries, yearFrom: parsed.year_from ?? null, yearTo: parsed.year_to ?? null };
-      const aiCount = await runDiscover(aiParams);
-      // Le cumul strict des genres proposés par l'IA peut ne rien renvoyer : on retente en "OU".
-      if (!aiCount && genreIds.length > 1) await runDiscover({ ...aiParams, genreOr: true });
+      const aiParams = { type, genreIds, keywordIds, keywordAnd: keywordIds.length > 1, minVote: parsed.min_rating || 0, sort: parsed.sort || "popularity.desc", castIds, originCountries: countries, yearFrom: parsed.year_from ?? null, yearTo: parsed.year_to ?? null };
+      let aiCount = await runDiscover(aiParams);
+      // Cumul strict trop restrictif : on assouplit pas à pas (thèmes en « OU », puis genres en « OU »,
+      // puis sans genres : les thèmes priment, ce sont eux qui portent l'envie précise).
+      if (!aiCount && keywordIds.length > 1) aiCount = await runDiscover({ ...aiParams, keywordAnd: false });
+      if (!aiCount && genreIds.length > 1) aiCount = await runDiscover({ ...aiParams, keywordAnd: false, genreOr: true });
+      if (!aiCount && keywordIds.length && genreIds.length) { setActiveGenreIds([]); aiCount = await runDiscover({ ...aiParams, keywordAnd: false, genreIds: [] }); }
     } catch (e) { setMoodError("Je n'ai pas réussi à interpréter cette envie — vérifie l'URL du Worker ou reformule."); }
     setMoodLoading(false);
   }
