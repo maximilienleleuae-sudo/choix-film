@@ -241,6 +241,20 @@
       "description": "Films et séries de la boutique Outplay (Côté garçons), retrouvés sur TMDB. Mis à jour chaque nuit par un workflow n8n."
     },
     {
+      "id": "labels-queer",
+      "label": "Labels gay & queer (TMDB)",
+      "group": "queer",
+      "type": "tmdb",
+      "media": "movie",
+      "path": "/discover/movie",
+      "params": {
+        "with_companies": "24744|83329|8697|75050|92902|5537|141138|18656|3923|127374|119317|143332",
+        "with_keywords": "158718|380747|240305|353629",
+        "sort_by": "popularity.desc"
+      },
+      "description": "Films des labels Peccadillo, Salzgeber, Pro-Fun, Wolfe, TLA, Breaking Glass, Strand, Water Bearer, Dekkoo et Optimale ayant un mot-cle LGBT sur TMDB (environ 75, presque tous absents des autres flux queer)."
+    },
+    {
       "id": "netflix-best",
       "label": "Sur Netflix, les mieux notes",
       "group": "plateformes",
