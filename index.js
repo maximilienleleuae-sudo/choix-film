@@ -129,6 +129,7 @@ async function notifyOthers(env, exceptEmail, payloadObj) {
 const SYNC_SOURCES = {
   iptv: { label: "IPTV", staleHours: 30 },
   lovemarcel: { label: "LoveMarcel", staleHours: 30 },
+  outplay: { label: "Outplay", staleHours: 30 },
 };
 
 export default {

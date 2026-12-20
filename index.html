@@ -387,7 +387,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.18-4";
+const APP_VERSION = "2026.12.18-5";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -2114,7 +2114,7 @@ function CeSoir() {
     const id = setInterval(load, 3 * 3600 * 1000);
     return () => { document.removeEventListener("visibilitychange", onVisible); clearInterval(id); };
   }, []);
-  const SYNC_LABELS = { iptv: "IPTV", lovemarcel: "LoveMarcel" };
+  const SYNC_LABELS = { iptv: "IPTV", lovemarcel: "LoveMarcel", outplay: "Outplay" };
   const staleSyncs = Object.entries(syncStatus || {})
     .map(([source, st]) => ({ source, label: SYNC_LABELS[source] || source, at: st?.at, hours: st?.at ? (Date.now() - st.at) / 3600000 : null }))
     .filter((x) => x.hours !== null && x.hours > 30);
@@ -2333,7 +2333,24 @@ function CeSoir() {
     if (append) setResultsLoadingMore(false); else if (seq === resultsReqRef.current) setResultsLoading(false);
   }, [seenIds, dislikedItems, likedItems, iptvIndex, lmIndex]);
 
+  // Flux « catalogue » (flux/index.json, type "catalog-file") : fichier JSON publié chaque nuit par
+  // un workflow n8n (ex. catalogue Outplay), ouvert comme LoveMarcel : toute la liste chargée,
+  // filtres appliqués à l'ensemble.
+  async function openCatalogFeed(feed) {
+    try {
+      const data = await fetch(`./${feed.file}`, { cache: "no-cache" }).then((r) => r.json());
+      const items = Array.isArray(data?.items) ? data.items : [];
+      const refs = items.filter((it) => it.tmdb_id).map((it) => ({ id: it.tmdb_id, media_type: it.media_type === "tv" ? "tv" : "movie" }));
+      if (!refs.length) { showToast("Catalogue pas encore disponible (mis à jour chaque nuit)."); return; }
+      const unmatched = items.filter((it) => !it.tmdb_id);
+      const f = { id: feed.id, type: "my-list", label: feed.label, refs, unmatched, filters: { genreIds: activeGenreIds, minVote: minRating, yearFrom: activeYearFrom ?? undefined, yearTo: activeYearTo ?? undefined, originCountries: activeCountries, sort: sortBy, iptv: iptvOnly, maxRuntime: activeMaxRuntime, certifications: activeCertifications, type: null } };
+      setFluxOpen(false);
+      setActiveFeed(f);
+      runFeed({ feed: f, page: 1, append: false });
+    } catch { showToast("Catalogue introuvable pour le moment."); }
+  }
   function openFeed(feed) {
+    if (feed.type === "catalog-file") { openCatalogFeed(feed); return; }
     // Le filtre "Dispo IPTV" s'applique aussi aux flux (actif par défaut sur la TV).
     if (iptvOnly) feed = { ...feed, filters: { ...(feed.filters || {}), iptv: true } };
     if (activeCertifications.length) feed = { ...feed, filters: { ...(feed.filters || {}), certifications: activeCertifications } };
@@ -3817,7 +3834,7 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
             ))}
             <p className="text-[11px] mt-1" style={{ color: C.inkMuted }}>
               {staleSyncs.some((x) => x.source === "iptv") && "IPTV : Home Assistant, passage de 4 h 30 — voir /config/scripts/iptv_sync/iptv_sync.log (ligne « ÉCHEC » ou rien depuis la date ci-dessus = automatisation arrêtée). "}
-              {staleSyncs.some((x) => x.source === "lovemarcel") && "LoveMarcel : workflow n8n — voir ses exécutions. "}
+              {staleSyncs.some((x) => x.source === "lovemarcel" || x.source === "outplay") && "LoveMarcel / Outplay : workflows n8n — voir leurs exécutions. "}
               {staleSyncs.length > 1 && "Les deux arrêtés en même temps : Home Assistant / n8n (ou leur accès internet) probablement arrêtés."}
             </p>
           </div>

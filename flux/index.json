@@ -232,6 +232,15 @@
       }
     },
     {
+      "id": "outplay",
+      "label": "Catalogue Outplay (DVD gay)",
+      "group": "queer",
+      "type": "catalog-file",
+      "media": "movie",
+      "file": "flux/outplay-catalog.json",
+      "description": "Films et séries de la boutique Outplay (Côté garçons), retrouvés sur TMDB. Mis à jour chaque nuit par un workflow n8n."
+    },
+    {
       "id": "netflix-best",
       "label": "Sur Netflix, les mieux notes",
       "group": "plateformes",
