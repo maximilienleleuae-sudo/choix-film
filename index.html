@@ -204,6 +204,9 @@ function normalizeForIptvMatch(s) {
     // Tags de langue/qualite en PREFIXE, tres frequents chez ce type de fournisseur
     // ("|FR|", "|FR-4K|"...) - a retirer avant le reste, sinon rien ne matche jamais.
     .replace(/^(\s*\|[^|]*\|\s*)+/, "")
+    // Suffixes « || MULTi », « | 2016 » : à retirer aussi (sinon « Shank (2010) || MULTi » ≠ « Shank »).
+    .replace(/\s*\|\|.*$/, "")
+    .replace(/\s*\|\s*\d{4}\s*$/, "")
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     // Annotations entre parentheses/crochets ou qu'elles soient dans le nom (annee, MULTI, VF...).
@@ -387,7 +390,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.18-5";
+const APP_VERSION = "2026.12.20-1";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -2137,8 +2140,15 @@ function CeSoir() {
   // le catalogue changent vraiment.
   useEffect(() => {
     if (!detailItem || !detailData || detailData.error || !iptvCatalog) { setIptvMatchForDetail(null); return; }
+    // Même règle que le filtre « Dispo IPTV » : titre français OU original, année à ±1 an quand les
+    // deux côtés en ont une (avant : titre français seul, d'où des titres filtrés « dispo » sans bouton).
     const title = detailData.title || detailData.name;
-    setIptvMatchForDetail(findIptvMatch(iptvCatalog, title, detailItem.media_type));
+    const original = detailData.original_title || detailData.original_name;
+    const year = Number((detailData.release_date || detailData.first_air_date || "").slice(0, 4)) || null;
+    const list = detailItem.media_type === "movie" ? iptvCatalog.movies : iptvCatalog.series;
+    const entry = findIptvEntryToPlay(list, [title, original], year, false);
+    const ey = entry && Number(((entry.name || "").match(/\((\d{4})\)/) || (entry.name || "").match(/\|\s*(\d{4})\s*$/) || [])[1]);
+    setIptvMatchForDetail(entry ? ((!year || !ey || Math.abs(ey - year) <= 1) ? entry : null) : findIptvMatch(iptvCatalog, title, detailItem.media_type));
   }, [detailItem, detailData, iptvCatalog]);
 
   // Bande-annonce de la fiche détail, résolue à part (voir resolveTrailer) : en VOST elle peut
