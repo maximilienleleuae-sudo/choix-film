@@ -390,7 +390,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.20-1";
+const APP_VERSION = "2026.12.20-2";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -2279,6 +2279,8 @@ function CeSoir() {
       }
       if (filters.originCountries?.length) items = items.filter((it) => (it.origin_country || []).some((c) => filters.originCountries.includes(c)));
       if (filters.iptv && iptvIndex) items = items.filter((it) => isOnIptv(iptvIndex, it));
+      // « Sur LoveMarcel » : croise un flux avec le catalogue LoveMarcel (bouton LoveMarcel dans un flux).
+      if (filters.lm) items = items.filter((it) => lmIndex.has(`${it.media_type}-${it.id}`));
       // Spécifiques à mes listes (mélange films/séries, fiches complètes avec durée).
       if (isMyList && filters.type) items = items.filter((it) => it.media_type === filters.type);
       // Flux LoveMarcel : filtres propres au catalogue (version VF / VOSTFR…, étiquettes édito).
@@ -2318,13 +2320,13 @@ function CeSoir() {
           return (b.popularity || 0) - (a.popularity || 0);
         });
       }
-      const hasFeedFilterForCount = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag || filters.certifications?.length;
+      const hasFeedFilterForCount = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag || filters.certifications?.length || filters.lm;
       // Mes listes / LoveMarcel : l'en-tête indique combien de titres restent après filtres.
       if (isMyList) {
         const loaded = (data.results || []).length;
         setActiveFeed({ ...feed, description: hasFeedFilterForCount ? `${items.length} affiché${items.length > 1 ? "s" : ""} sur ${loaded} · filtres actifs` : `${loaded} titre${loaded > 1 ? "s" : ""} · filtres appliqués à toute la liste` });
       }
-      const hasFeedFilter = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag || filters.certifications?.length;
+      const hasFeedFilter = filters.genreIds?.length || filters.minVote || filters.yearFrom || filters.yearTo || filters.originCountries?.length || filters.iptv || filters.type || filters.maxRuntime || filters.lmVersion || filters.lmTag || filters.certifications?.length || filters.lm;
 
       setResultsPage(page);
       setResultsHasMore(page < (data.total_pages || 1));
@@ -2836,6 +2838,7 @@ Contraintes :
         sort: sortBy,
         iptv: iptvOnly,
         certifications: activeCertifications,
+        lm: !!lastFeedRef.current.filters?.lm,
         // Mes listes : type (Films/Séries) et durée persistent d'un changement de filtre à l'autre.
         ...(inMyList ? { seen: lastFeedRef.current.filters?.seen || "all", type: lastFeedRef.current.filters?.type ?? null, maxRuntime: activeMaxRuntime, lmVersion: lastFeedRef.current.filters?.lmVersion ?? null, lmTag: lastFeedRef.current.filters?.lmTag ?? null, certifications: activeCertifications } : {}),
         ...overrides,
@@ -4021,10 +4024,12 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
           </button>
         )}
         {lmCatalog && (
-          <button onClick={() => (activeFeed?.id === "lovemarcel" ? closeFeed() : openLoveMarcel())}
-            title={`Tout le catalogue LoveMarcel${lmCatalog.updated ? ` (mis à jour le ${lmCatalog.updated})` : ""}, filtrable`}
-            className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium flex items-center gap-1" style={{ background: activeFeed?.id === "lovemarcel" ? "#E0487A" : C.bgCard, color: activeFeed?.id === "lovemarcel" ? "#fff" : C.ink, border: `1px solid ${C.border}` }}>
-            <Icon name="heart" size={12} color={activeFeed?.id === "lovemarcel" ? "#fff" : "#E0487A"} /> LoveMarcel
+          // Hors flux : ouvre tout le catalogue LoveMarcel. Dans un autre flux : filtre ce flux sur les
+          // titres disponibles sur LoveMarcel (croisement), sans le quitter.
+          <button onClick={() => (activeFeed?.id === "lovemarcel" ? closeFeed() : activeFeed ? applyFilters({ lm: !activeFeed.filters?.lm }) : openLoveMarcel())}
+            title={activeFeed && activeFeed.id !== "lovemarcel" ? "Ne garder, dans ce flux, que les titres disponibles sur LoveMarcel" : `Tout le catalogue LoveMarcel${lmCatalog.updated ? ` (mis à jour le ${lmCatalog.updated})` : ""}, filtrable`}
+            className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium flex items-center gap-1" style={{ background: activeFeed?.id === "lovemarcel" || activeFeed?.filters?.lm ? "#E0487A" : C.bgCard, color: activeFeed?.id === "lovemarcel" || activeFeed?.filters?.lm ? "#fff" : C.ink, border: `1px solid ${C.border}` }}>
+            <Icon name="heart" size={12} color={activeFeed?.id === "lovemarcel" || activeFeed?.filters?.lm ? "#fff" : "#E0487A"} /> {activeFeed && activeFeed.id !== "lovemarcel" ? "Sur LoveMarcel" : "LoveMarcel"}
           </button>
         )}
         <select value={activeMaxRuntime ?? ""} onChange={(e) => { const v = e.target.value ? Number(e.target.value) : null; setActiveMaxRuntime(v); applyFilters({ maxRuntime: v }); }}
