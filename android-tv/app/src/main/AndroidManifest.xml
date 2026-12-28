@@ -17,6 +17,16 @@
         <package android:name="com.amazon.avod.thirdpartyclient" />
         <package android:name="com.netflix.ninja" />
         <package android:name="com.netflix.mediaclient" />
+        <package android:name="com.vodfactory.queerscreen" />
+        <!-- Applis lançables (recherche de l'appli LoveMarcel par son nom). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" />

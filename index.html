@@ -390,7 +390,7 @@ function momentOfDay() {
 }
 // Numéro de version de l'app (AAAA.MM.JJ-n), à incrémenter à chaque mise en ligne. Affiché dans
 // Réglages et à l'ouverture ; sert aussi à détecter qu'une version plus récente est en ligne.
-const APP_VERSION = "2026.12.20-2";
+const APP_VERSION = "2026.12.28-1";
 // Ouvert dans l'APK Android TV (WebView) : son user-agent se termine par "QuoiRegarderTV/x".
 const IN_TV_APK = /QuoiRegarderTV/.test(navigator.userAgent || "");
 // Mode TV forcé depuis les Réglages (test sur ordinateur) : même interface que l'APK, et les flèches
@@ -5478,7 +5478,10 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                       const showTrailerBtn = IS_TV_APP && trailer;
                       const epPanel = playableSeries && tvEpisodes?.seriesId === playableSeries.series_id ? tvEpisodes : null;
                       const curSeason = epPanel?.status === "ready" ? epPanel.seasons.find((x) => x.num === epPanel.season) || epPanel.seasons[0] : null;
-                      if (!onPrime && !onNetflix && !iptvMatch && !playableSeries && !showTrailerBtn) return null;
+                      // LoveMarcel sur la TV (APK 4+) : bouton qui ouvre l'appli LoveMarcel sur la fiche du titre.
+                      const lmEntry = lmIndex.get(detailKey);
+                      const lmTvButton = !!lmEntry && IN_TV_APK && hasTvBridge() && typeof window.QuoiRegarderTV.openLoveMarcel === "function";
+                      if (!onPrime && !onNetflix && !iptvMatch && !playableSeries && !showTrailerBtn && !lmTvButton) return null;
                       return (
                         <>
                         <div className="flex gap-2 mb-3">
@@ -5513,6 +5516,12 @@ Le foyer aime ces titres (avec leurs genres) : ${likedTitles.join(", ")}. Si l'e
                             }}
                               className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#0F79AF", color: "#fff" }}>
                               <Icon name="play" size={14} color="#fff" fill="#fff" /> Prime Video
+                            </button>
+                          )}
+                          {lmTvButton && (
+                            <button onClick={() => window.QuoiRegarderTV.openLoveMarcel(lmEntry.url || "", title)}
+                              className="flex-1 rounded-full py-2.5 text-sm font-medium flex items-center justify-center gap-2" style={{ background: "#E0487A", color: "#fff" }}>
+                              <Icon name="heart" size={14} color="#fff" fill="#fff" /> LoveMarcel
                             </button>
                           )}
                           {onNetflix && IS_TV_APP && (

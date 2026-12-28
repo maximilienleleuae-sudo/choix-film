@@ -6,6 +6,8 @@ import android.app.SearchManager;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -31,6 +33,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Coquille Android TV de « Quoi regarder » : une WebView plein écran sur le site, qui sait en
@@ -183,7 +187,14 @@ public class MainActivity extends Activity {
         // Niveau du pont : 3 = VLC gère seul la reprise (aucun extra par défaut, « +fs » = depuis le début).
         @JavascriptInterface
         public int apiLevel() {
-            return 3;
+            return 4;
+        }
+
+        // Niveau 4 : ouvre un titre dans l'appli LoveMarcel (lien de sa fiche lovemarcel.fr).
+        @JavascriptInterface
+        public void openLoveMarcel(final String url, final String title) {
+            if (!"choix-film.pages.dev".equals(currentHost)) return;
+            runOnUiThread(() -> launchLoveMarcel(url, title));
         }
 
         @JavascriptInterface
@@ -260,6 +271,50 @@ public class MainActivity extends Activity {
     }
 
     // Appli Netflix : version TV, puis version téléphone.
+    // Appli LoveMarcel (VOD Factory) : son identifiant n'est pas connu à coup sûr, on la cherche parmi
+    // les applis installées (nom « LoveMarcel », ou identifiant contenant « marcel » / « queerscreen »).
+    private List<String> findLoveMarcelPackages() {
+        List<String> found = new ArrayList<>();
+        PackageManager pm = getPackageManager();
+        for (String cat : new String[] { Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER }) {
+            Intent q = new Intent(Intent.ACTION_MAIN);
+            q.addCategory(cat);
+            for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+                String pkg = ri.activityInfo.packageName;
+                String label = String.valueOf(ri.loadLabel(pm)).toLowerCase();
+                String p = pkg.toLowerCase();
+                if ((label.contains("marcel") || p.contains("marcel") || p.contains("queerscreen")) && !found.contains(pkg)) found.add(pkg);
+            }
+        }
+        return found;
+    }
+
+    private void launchLoveMarcel(String url, String title) {
+        boolean hasUrl = url != null && url.startsWith("https://");
+        // 1. Lien de la fiche, si l'appli déclare gérer les liens lovemarcel.fr (jamais le navigateur).
+        if (hasUrl && Build.VERSION.SDK_INT >= 30) {
+            Intent v = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            v.addCategory(Intent.CATEGORY_BROWSABLE);
+            v.addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER);
+            if (tryStart(v)) return;
+        }
+        // 2. Lien envoyé directement à l'appli, puis simple ouverture de l'appli.
+        for (String pkg : findLoveMarcelPackages()) {
+            if (hasUrl) {
+                Intent v = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                v.setPackage(pkg);
+                if (tryStart(v)) return;
+            }
+            Intent l = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+            if (l == null) l = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (l != null && tryStart(l)) {
+                if (title != null && !title.isEmpty()) Toast.makeText(this, "Cherche « " + title + " » dans LoveMarcel", Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        Toast.makeText(this, "Appli LoveMarcel introuvable sur cette TV", Toast.LENGTH_LONG).show();
+    }
+
     private static final String[] NETFLIX_PACKAGES = { "com.netflix.ninja", "com.netflix.mediaclient" };
 
     private void launchNetflix(String url, String title) {
